@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admission Enquiry | Yash InfoTech, Pune</title>
+<meta name="description" content="Register your interest for B.Tech, MBA, MCA, Law, Design and Hotel Management at Yash InfoTech, Pune.">
+<meta name="theme-color" content="#0B1F4B">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css?v=yit4">
+<link rel="stylesheet" href="/chat.css?v=yit3">
+</head>
+<body>
+<div class="page">
+
+  <!-- ===== Left: inspiration panel ===== -->
+  <section class="hero" aria-label="About Yash InfoTech">
+    <div class="orb orb-a"></div><div class="orb orb-b"></div>
+    <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+      <defs><path id="circ" d="M100,100 m-78,0 a78,78 0 1,1 156,0 a78,78 0 1,1 -156,0"/></defs>
+      <text><textPath href="#circ">UNLOCK YOUR POTENTIAL • RISE ABOVE • SCRIPT YOUR OWN SUCCESS STORY • </textPath></text>
+    </svg>
+
+    <header class="brand"><!--BRAND-->
+      <div class="brand-logo"><img src="/yash-logo.png" alt="Yash InfoTech Pvt. Ltd. — Research | Innovation | Excellence"></div>
+    <!--/BRAND--></header>
+
+    <div class="hero-body">
+      <span class="pill"><span class="dot"></span> Admissions Open <b id="ay">2027–28</b></span>
+      <h1>Your next chapter<br><em>begins here.</em></h1>
+      <p class="lead">Fostering a generation of innovators — tell us what you dream of building, and our admission team will guide you every step of the way.</p>
+
+      <div class="quote" aria-live="polite">
+        <span class="q-mark">“</span>
+        <p id="quote">The future belongs to those who prepare for it today.</p>
+      </div>
+
+      <ul class="perks">
+        <li><span>🎓</span>10 Schools · 2 Centres of study</li>
+        <li><span>🧭</span>Free one-to-one counselling</li>
+        <li><span>🌏</span>Prepared for the global market</li>
+      </ul>
+    </div>
+
+    <div class="qr-card" id="qrCard">
+      <div class="qr-img"><img id="qrImg" src="/qr.svg" alt="QR code: scan to open this enquiry form on your phone" width="118" height="118"></div>
+      <div class="qr-txt">
+        <b>📱 Scan &amp; fill on your phone</b>
+        <small>Open your phone camera, point it at the code and the form opens instantly.</small>
+        <a id="qrPoster" href="/qr-poster.pdf" target="_blank" rel="noopener">⬇ Printable QR poster</a>
+      </div>
+    </div>
+
+    <div class="help-card" id="helpCard">
+      <p class="help-t">📞 For further connection &amp; queries</p>
+      <div class="help-list" id="helpContacts">
+        <div class="hc"><div class="hc-av">YI</div><div class="hc-n"><b>Yash InfoTech</b><a href="tel:+919022358855">+91 9022358855</a></div><a class="hc-btn call" href="tel:+919022358855" aria-label="Call">📞</a><a class="hc-btn wa" href="https://wa.me/919022358855" target="_blank" rel="noopener" aria-label="WhatsApp">💬</a></div>
+      </div>
+    </div>
+
+    <footer class="hero-foot">
+      <span>📞 Engineering helpline: <a href="tel:+919022358855">+91 9022358855</a></span>
+      <span>✉️ <a href="mailto:yashinfotech13@gmail.com">yashinfotech13@gmail.com</a></span>
+    </footer>
+  </section>
+
+  <!-- ===== Right: form ===== -->
+  <main class="panel">
+    <div class="card" id="formCard">
+      <div class="card-head">
+        <p class="eyebrow">Admission Enquiry</p>
+        <h2>Begin your journey</h2>
+        <p class="muted">Takes less than a minute. Fields marked <span class="req">*</span> are required.</p>
+        <div class="progress" aria-hidden="true"><div class="bar" id="bar"></div></div>
+        <p class="progress-txt" id="progressTxt">Let's get started ✨</p>
+        <p class="ref-chip" id="refChip" hidden></p>
+      </div>
+
+      <form id="enquiryForm" method="post" action="/" novalidate autocomplete="on">
+        <!-- honeypot for bots: hidden from people -->
+        <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+
+        <div class="field">
+          <label for="student_name">Student name <span class="req">*</span></label>
+          <input id="student_name" name="student_name" type="text" placeholder="e.g. Aarya Sharma" maxlength="80" required autocomplete="name">
+          <small class="err" data-for="student_name"></small>
+        </div>
+
+        <div class="row2">
+          <div class="field">
+            <label for="mobile">Mobile number <span class="req">*</span></label>
+            <div class="prefix-wrap"><span class="prefix">+91</span>
+              <input id="mobile" name="mobile" type="tel" inputmode="numeric" placeholder="98XXXXXXXX" maxlength="10" required autocomplete="tel-national">
+              <button type="button" class="verify-btn" id="verifyBtn" hidden>Verify</button>
+              <span class="verified-chip" id="verifiedChip" hidden>✓ Verified</span>
+            </div>
+            <small class="err" data-for="mobile"></small>
+          </div>
+          <div class="field">
+            <label for="email">Email <span class="opt">(optional)</span></label>
+            <input id="email" name="email" type="email" placeholder="you@example.com" maxlength="120" autocomplete="email">
+            <small class="err" data-for="email"></small>
+          </div>
+        </div>
+
+        <div class="otp-box" id="otpBox" hidden>
+          <div class="otp-head"><span class="otp-ic">📩</span><div><b>Enter the 6-digit OTP</b><small id="otpSentTo">Sent to +91 ——</small></div></div>
+          <div class="otp-inputs" id="otpInputs">
+            <input inputmode="numeric" maxlength="1" aria-label="OTP digit 1" autocomplete="one-time-code"><input inputmode="numeric" maxlength="1" aria-label="OTP digit 2"><input inputmode="numeric" maxlength="1" aria-label="OTP digit 3"><input inputmode="numeric" maxlength="1" aria-label="OTP digit 4"><input inputmode="numeric" maxlength="1" aria-label="OTP digit 5"><input inputmode="numeric" maxlength="1" aria-label="OTP digit 6">
+          </div>
+          <div class="otp-foot"><span id="otpTimer">Resend in 30s</span><button type="button" class="linkbtn" id="resendBtn" disabled>Resend OTP</button><button type="button" class="linkbtn" id="changeNum">Change number</button></div>
+          <p class="otp-demo" id="otpDemo" hidden></p>
+          <small class="err" id="otpErr"></small>
+        </div>
+
+        <div class="field">
+          <label for="city">City / District <span class="req">*</span></label>
+          <div class="city-wrap">
+            <input id="city" name="city" type="text" list="cityList" placeholder="e.g. Pune, Nashik, Nagpur, Hyderabad" maxlength="60" autocomplete="address-level2">
+            <span class="region-badge" id="regionBadge" hidden></span>
+          </div>
+          <datalist id="cityList"></datalist>
+          <small class="err" data-for="city"></small>
+        </div>
+
+        <div class="field">
+          <label>Preferred programme <span class="req">*</span></label>
+          <div class="seg" role="tablist" data-active="UG">
+            <button type="button" class="seg-btn active" data-level="UG" role="tab" aria-selected="true">🎓 UG <span class="seg-sub">Undergraduate</span></button>
+            <button type="button" class="seg-btn" data-level="PG" role="tab" aria-selected="false">🏅 PG <span class="seg-sub">Postgraduate</span></button>
+            <span class="seg-glider"></span>
+          </div>
+          <div class="progs" id="progs" role="radiogroup" aria-label="Programme"></div>
+          <div class="branch-wrap" id="branchWrap" hidden>
+            <p class="sublabel"><span id="branchTitle">Choose your B.Tech branch</span> <span class="req">*</span></p>
+            <div class="courses" id="courses" role="radiogroup" aria-label="Branch"></div>
+          </div>
+          <small class="err" data-for="course"></small>
+        </div>
+
+        <label class="consent">
+          <input type="checkbox" id="consent" name="consent">
+          <span>I agree to be contacted by Yash InfoTech's admission team by call, SMS, WhatsApp or email about my enquiry.</span>
+        </label>
+        <small class="err" data-for="consent"></small>
+
+        <button class="cta" type="submit" id="submitBtn">
+          <span class="cta-txt">Start my journey</span><span class="arrow">→</span>
+        </button>
+        <p class="formmsg" id="formMsg" role="alert"></p>
+        <p class="secure">🔒 Your details are stored securely and used only for admission counselling.</p>
+      </form>
+    </div>
+
+    <div class="card success hidden" id="successCard" aria-live="polite">
+      <canvas id="confetti" aria-hidden="true"></canvas>
+      <div class="tick">✓</div>
+      <h2 id="successTitle">You're on your way!</h2>
+      <p class="muted" id="successMsg">Our admission counsellor will reach out to you shortly.</p>
+      <div class="refbox"><span>Your reference number</span><strong id="refNo">—</strong></div>
+      <p class="muted small">Please keep this number handy when our team contacts you.</p>
+      <p class="sms-note" id="smsNote" hidden></p>
+      <a class="wa-big" id="waCounsellor" target="_blank" rel="noopener" hidden></a>
+      <div class="succ-help"><p id="succHelpTitle">Questions? Talk to us directly:</p><div class="help-list light" id="successContacts">
+        <div class="hc"><div class="hc-av">YI</div><div class="hc-n"><b>Yash InfoTech</b><a href="tel:+919022358855">+91 9022358855</a></div><a class="hc-btn call" href="tel:+919022358855" aria-label="Call">📞</a><a class="hc-btn wa" href="https://wa.me/919022358855" target="_blank" rel="noopener" aria-label="WhatsApp">💬</a></div>
+      </div></div>
+      <button class="ghost" id="againBtn" type="button">Submit another enquiry</button>
+    </div>
+  </main>
+</div>
+<!-- ===== Ask Yash InfoTech chatbot ===== -->
+<button class="chat-fab" id="chatFab" aria-label="Open Ask Yash InfoTech chat" aria-expanded="false">
+  <span class="ai-orb"><b>✦</b></span><span class="fab-txt">Ask Yash InfoTech<small>🎤 Talk or type · EN · हिं · मरा</small></span><span class="fab-ping"></span>
+</button>
+<section class="chat" id="chat" aria-label="Ask Yash InfoTech chat" hidden>
+  <header class="chat-head">
+    <span class="ai-orb"><b>✦</b></span>
+    <div class="chat-ttl"><b>Ask Yash InfoTech</b><small><span class="online"></span> <span id="chatSub">Admission assistant · voice &amp; text</span></small></div>
+    <button class="chat-ic" id="chatSpeak" type="button" aria-pressed="false" title="Read replies aloud">🔈</button>
+    <button class="chat-x" id="chatClose" type="button" aria-label="Close chat">✕</button>
+  </header>
+  <div class="chat-lang" id="chatLang" role="group" aria-label="Language"><button type="button" data-l="en" class="on">English</button><button type="button" data-l="hi">हिंदी</button><button type="button" data-l="mr">मराठी</button></div>
+  <div class="chat-body" id="chatBody" aria-live="polite"></div>
+  <div class="chat-chips" id="chatChips"></div>
+  <div class="chat-listen" id="chatListen" hidden><span class="wave"><i></i><i></i><i></i><i></i><i></i></span><span id="listenTxt">Listening…</span><button type="button" id="listenStop">Stop</button></div>
+  <form class="chat-input" id="chatForm" autocomplete="off">
+    <button type="button" class="chat-mic" id="chatMic" aria-label="Speak your question" title="Speak">🎤</button>
+    <input id="chatText" placeholder="Ask about programmes, fees, hostel…" maxlength="500" aria-label="Type your question">
+    <button type="submit" aria-label="Send">➤</button>
+  </form>
+  <div class="chat-foot">🔒 Private &amp; secure · answers in English, हिंदी, मराठी</div>
+</section>
+
+<script src="/app.js?v=yit3"></script>
+<script src="/chat.js?v=yit3"></script>
+<footer class="yi-foot" role="contentinfo">Admission CRM · Powered by <b>Yash&nbsp;InfoTech Pvt. Ltd.</b>, Pune · <a class="staff-link" href="/admin/login">🔐 Staff / Admin login</a></footer>
+<script src="/protect.js"></script>
+</body>
+</html>

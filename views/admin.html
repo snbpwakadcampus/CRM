@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" type="image/png" href="/favicon.png"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Admission Command Centre | Yash InfoTech</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="tb-brand"><span class="crest sm logo"><img src="/yash-mark.png" alt="Yash InfoTech"></span><div><b>Admission Command Centre</b><small>Yash InfoTech, Pune · <span id="liveClock"></span></small></div></div>
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-tab="insights" role="tab" aria-selected="true">📊 Insights</button>
+    <button class="tab" data-tab="table" role="tab" aria-selected="false">📋 Enquiries <span class="tab-count" id="tabCount">0</span></button>
+    <button class="tab" data-tab="admissions" role="tab" aria-selected="false">🎓 Admissions <span class="tab-count alert" id="verifyCount" hidden>0</span></button>
+    <button class="tab" data-tab="cancel" role="tab" aria-selected="false">↩️ Cancellations <span class="tab-count alert" id="cxCount" hidden>0</span></button>
+    <button class="tab" data-tab="team" role="tab" aria-selected="false">👥 Team &amp; AI</button>
+    <!--DEB--><button class="tab" data-tab="deb" role="tab" aria-selected="false">🎓 DEB <span class="tab-count" id="debCount" hidden>0</span></button><!--/DEB-->
+    <button class="tab" data-tab="security" role="tab" aria-selected="false">🛡️ Security <span class="tab-count alert" id="alertCount" hidden>0</span></button>
+  </nav>
+  <div class="tb-actions">
+    <span class="sms-pill" id="smsPill" title="SMS provider"></span>
+    <a class="btn ghost" id="platformLink" href="/platform" title="All colleges on this platform">🏫 All colleges</a>
+    <a class="btn ghost" href="/qr-poster.pdf" target="_blank" rel="noopener" title="Printable QR poster for the enquiry form">📱 QR poster</a>
+    <a class="btn ghost" href="/" target="_blank" rel="noopener">View form ↗</a>
+    <span class="admin-chip" id="adminChip" title="Main admin">👤 Main Admin</span>
+    <button class="btn ghost" id="logout">Log out</button>
+  </div>
+</header>
+
+<!-- ===== shared filter bar ===== -->
+<section class="cmdbar">
+  <div class="cmd-row">
+    <div class="lvl" id="lvlSeg" role="group" aria-label="Level">
+      <button data-level="" class="on">All</button><button data-level="UG">🎓 UG</button><button data-level="PG">🏅 PG</button>
+    </div>
+    <select id="programme" aria-label="Programme"><option value="">All programmes</option></select>
+    <select id="branch" aria-label="Branch"><option value="">All branches</option></select>
+    <select id="region" aria-label="Region"><option value="">All regions</option></select>
+    <select id="status" aria-label="Status"><option value="">All statuses</option></select>
+    <select id="verified" aria-label="Verified"><option value="">Verified + unverified</option><option value="yes">✓ Mobile verified</option><option value="no">Not verified</option></select>
+    <select id="pushedBy" aria-label="Pushed by"><option value="">All sources</option><option value="web">🌐 Website form</option></select>
+    <select id="counsellor" aria-label="Counsellor"><option value="">All counsellors</option><option value="none">⚠ Unassigned</option></select>
+    <select id="caller" aria-label="Caller"><option value="">All callers</option><option value="none">📵 No caller</option></select>
+    <select id="follow" aria-label="Follow-up"><option value="">All follow-ups</option><option value="untouched">🔴 Untouched (never called)</option><option value="overdue">⏰ Follow-up overdue</option><option value="today">📅 Follow-up due today</option><option value="upcoming">🗓 Upcoming follow-ups</option><option value="called">📞 Called at least once</option><option value="dups">👯 Duplicate entries</option></select>
+    <select id="dataSource" aria-label="Data source"><option value="">All data sources</option></select>
+    <select id="appStatus" aria-label="Admission form"><option value="">Admission form: any</option><option value="any">🎓 Form link created</option><option>Form sent</option><option>Form opened</option><option>Form submitted</option><option>Payment submitted</option><option>Fees paid</option><option>Part paid</option></select>
+    <input id="q" type="search" placeholder="🔍 Name, mobile, city, ref…">
+  </div>
+  <div class="cmd-row">
+    <div class="presets" id="presets" role="group" aria-label="Date range">
+      <button data-p="today">Today</button><button data-p="7">7 days</button><button data-p="30">30 days</button><button data-p="all" class="on">All time</button>
+    </div>
+    <label class="date">From <input type="date" id="from"></label>
+    <label class="date">To <input type="date" id="to"></label>
+    <div class="chips-row" id="activeChips"></div>
+    <span class="spacer"></span>
+    <button class="btn ghost" id="reset">↺ Reset</button>
+    <button class="btn excel" id="dlBtn" type="button">⬇ Download</button>
+  </div>
+</section>
+
+<main class="wrap">
+  <!-- ===================== INSIGHTS ===================== -->
+  <section id="tab-insights" class="tabpane">
+    <div class="kpis" id="kpis"></div>
+    <div id="cxHealth"></div>
+    <div class="insights" id="insights"></div>
+
+    <div class="grid g-2">
+      <article class="card">
+        <header class="ch"><div><b>🧭 Programme explorer</b><small>Level → Programme → Branch. Click a ring to drill in.</small></div><button class="mini" id="sbReset" hidden>⤺ Back out</button></header>
+        <div class="sb-wrap"><svg id="sunburst" viewBox="0 0 360 360" role="img" aria-label="Programme sunburst"></svg><div class="sb-legend" id="sbLegend"></div></div>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>🪜 Admission funnel</b><small>How far students have moved. Click a stage to list them.</small></div></header>
+        <div id="funnel" class="funnel"></div>
+      </article>
+    </div>
+
+    <div class="grid g-2">
+      <article class="card">
+        <header class="ch"><div><b>🗺️ Where students come from</b><small>Maharashtra divisions laid out like the map · click to filter</small></div></header>
+        <div class="map-wrap"><svg id="mhmap" viewBox="0 0 520 300" role="img" aria-label="Maharashtra division map"></svg><div class="outside" id="outside"></div></div>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>📈 Enquiry trend</b><small>Daily enquiries, UG vs PG · click a day to filter</small></div>
+          <div class="seg-mini" id="trendRange"><button data-days="7">7d</button><button data-days="14" class="on">14d</button><button data-days="30">30d</button></div></header>
+        <svg id="trend" viewBox="0 0 560 250" role="img" aria-label="Daily enquiry trend"></svg>
+      </article>
+    </div>
+
+    <article class="card">
+      <header class="ch"><div><b>👥 Team performance</b><small>Students pushed by each sub-admin, and how many reached admission. Click a person to filter.</small></div></header>
+      <div class="perf" id="perf"></div>
+    </article>
+
+    <div class="grid g-2b">
+      <article class="card">
+        <header class="ch"><div><b>⏰ Best time to call</b><small>When students submit enquiries (IST). Darker means busier.</small></div></header>
+        <svg id="heatmap" viewBox="0 0 560 250" role="img" aria-label="Day and time heatmap"></svg>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>🏆 Branch leaderboard</b><small>B.Tech + M.Tech demand by branch · click to filter</small></div></header>
+        <div id="leader" class="leader"></div>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== TABLE ===================== -->
+  <section id="tab-table" class="tabpane" hidden>
+    <section class="assign-card" id="assignCard">
+      <div class="as-h"><b>📞 Calling assignment</b><small>Give students to the calling team. This is separate from the counsellor who pushed the data.</small></div>
+      <div class="as-grid">
+        <div class="as-box">
+          <span class="as-t">① Selected students <b id="selCount">0</b></span>
+          <div class="as-row"><select id="selCaller"><option value="">Choose caller…</option></select><button class="btn primary" id="assignSel" type="button">Assign selected</button><button class="btn ghost" id="unassignSel" type="button">Remove caller</button></div>
+          <small class="muted">Tick students in the table (or tick the header box to select the whole page).</small>
+        </div>
+        <div class="as-box">
+          <span class="as-t">② Share all filtered students <b id="fltCount">0</b> fairly</span>
+          <div class="as-callers" id="shareCallers"></div>
+          <div class="as-row"><label class="mini"><input type="checkbox" id="onlyUn" checked> only students without a caller</label><button class="btn primary" id="shareBtn" type="button">Share now</button></div>
+          <small class="muted">Use the filters above (e.g. Region = Nashik, Programme = MBA). Students are split evenly, counting each caller's current workload.</small>
+        </div>
+        <div class="as-box">
+          <span class="as-t">③ Automatic, by region</span>
+          <p class="small">New enquiries go straight to the callers you set for each region (turn by turn).</p>
+          <button class="btn ghost" id="openRules" type="button">⚙ Set region rules</button> <span class="rule-state" id="ruleState"></span>
+        </div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="tbl-top">
+        <p class="hint" id="hint"></p>
+        <select id="sortSel" aria-label="Sort by">
+          <option value="date:desc">Sort: Newest first</option><option value="date:asc">Sort: Oldest first</option>
+          <option value="region:asc">Sort: Region A→Z</option><option value="city:asc">Sort: City A→Z</option>
+          <option value="programme:asc">Sort: Programme</option><option value="branch:asc">Sort: Branch</option>
+          <option value="name:asc">Sort: Name A→Z</option><option value="status:asc">Sort: Status</option>
+          <option value="pushed:asc">Sort: Pushed by</option><option value="counsellor:asc">Sort: Counsellor</option>
+          <option value="caller:asc">Sort: Caller</option><option value="dup:asc">Sort: Group duplicates</option><option value="next:asc">Sort: Next follow-up</option><option value="lastcall:desc">Sort: Last called</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th><input type="checkbox" id="selAll" aria-label="Select all"></th><th>#</th><th>Ref. No.</th>
+            <th class="sortable" data-sort="name">Student</th>
+            <th>Contact</th>
+            <th class="sortable" data-sort="region">City / Region</th>
+            <th class="sortable" data-sort="programme">Programme / Branch</th>
+            <th class="sortable" data-sort="pushed">Pushed by</th>
+            <th class="sortable" data-sort="counsellor">Counsellor<br><small>(data)</small></th>
+            <th class="sortable" data-sort="caller">Caller &amp; calls</th>
+            <th class="sortable" data-sort="status">Status</th>
+            <th>Notes</th>
+            <th class="sortable" data-sort="date">Submitted</th>
+            <th>SMS</th><th></th>
+          </tr></thead>
+          <tbody id="rows"><tr><td colspan="15" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </section>
+  <!-- ===================== TEAM ===================== -->
+  <section id="tab-team" class="tabpane" hidden>
+    <div class="team-grid">
+      <article class="card">
+        <header class="ch"><div><b>➕ Create an account</b><small>Two separate kinds of team accounts.</small></div></header>
+        <form id="userForm" class="tform" novalidate autocomplete="off">
+          <div class="kind-pick" role="radiogroup" aria-label="Account type">
+            <label><input type="radio" name="kind" value="counsellor" checked><span><b>👤 Counsellor (data entry)</b><small>Adds / uploads students, gets a personal QR. Sees only students they pushed.</small></span></label>
+            <label><input type="radio" name="kind" value="caller"><span><b>📞 Calling team</b><small>Calls only the students you assign, logs result, feedback &amp; next follow-up.</small></span></label>
+          </div>
+          <label id="parentWrap" hidden>Reports to (counsellor's team)<select name="parent_id"><option value="">— Admin's calling team —</option></select></label>
+          <label>Full name *<input name="name" maxlength="60" placeholder="e.g. Yash InfoTech"></label>
+          <label>Username *<input name="username" maxlength="30" placeholder="e.g. priya"></label>
+          <label>WhatsApp mobile *<input name="mobile" inputmode="numeric" maxlength="10" placeholder="students reply to this number"></label>
+          <label>Password<input name="password" type="text" maxlength="60" placeholder="leave empty to auto-generate"></label>
+          <button class="btn primary wide" type="submit">Create account</button>
+          <p class="aerr" id="userMsg" role="alert"></p>
+        </form>
+        <div class="pw-box" id="pwBox" hidden></div>
+        <p class="cc-hint">Share the username, password and the login link <b>/admin/login</b> with the person. They can change nothing outside their own students.</p>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>👥 Team</b><small id="teamSum"></small></div><div class="ch-actions"><button class="btn ghost" id="digestNow" type="button">📧 Send today's summary email</button></div></header>
+        <div class="members" id="members"><p class="muted small">Loading…</p></div>
+      </article>
+    </div>
+    <article class="card ai-card" id="aiCard">
+      <header class="ch"><div><b>🤖 AI caller</b><small>Assign students to the AI caller like any caller. It calls them in calling hours, then updates the status, feedback and next follow-up — and hands interested students to a human.</small></div>
+        <div class="ch-actions"><span class="ai-state" id="aiState">…</span></div></header>
+      <div class="ai-grid">
+        <div class="ai-box">
+          <label class="switch-row"><input type="checkbox" id="aiOn"><span><b>AI calling is ON</b><small>Calls only students assigned to "🤖 AI Caller", only between the hours below, Monday–Saturday.</small></span></label>
+          <div class="two"><label class="lab">Start hour<select id="aiStart"></select></label><label class="lab">End hour<select id="aiEnd"></select></label></div>
+          <div class="two"><label class="lab">Max calls per day<input type="number" id="aiLimit" min="1" max="2000"></label><label class="lab">Attempts per student<input type="number" id="aiTries" min="1" max="6"></label></div>
+          <label class="lab">Hand interested students over to<select id="aiHand"><option value="">— keep with AI (I will assign) —</option></select></label>
+          <label class="mini"><input type="checkbox" id="aiForm"> When the student says yes, automatically email the provisional admission form link</label>
+          <button class="btn primary" id="aiSave" type="button">Save AI settings</button>
+        </div>
+        <div class="ai-box"><div class="ai-kpis" id="aiKpis"></div><b class="small">Recent AI calls</b><ul class="ai-recent" id="aiRecent"></ul></div>
+        <div class="ai-box ai-setup" id="aiSetup"></div>
+      </div>
+    </article>
+  </section>
+
+  <!-- export column picker -->
+  <div class="modal" id="expModal" hidden>
+    <div class="modal-box">
+      <header class="modal-h"><b>⬇ Download data</b><button class="icon" data-close type="button" aria-label="Close">✕</button></header>
+      <div class="modal-b">
+        <p class="small muted">Tick the columns you need, then click <b>Excel</b> or <b>PDF</b>. Your choice is remembered. Rows = exactly what the current filters show (<b id="expRows">0</b>).</p>
+        <div class="exp-tools"><input id="expSearch" type="search" placeholder="🔍 Search field"><label class="mini"><input type="checkbox" id="expAll"> Select all</label><button class="btn ghost" id="expReset" type="button">Reset to default</button></div>
+        <div class="exp-grid" id="expFields"></div>
+      </div>
+      <footer class="modal-f"><span class="small muted" id="expNote"></span><button class="btn ghost" data-close type="button">Cancel</button><button class="btn excel" id="expXlsx" type="button">⬇ Download Excel</button><button class="btn pdf" id="expPdf" type="button">⬇ Download PDF</button></footer>
+    </div>
+  </div>
+  <!-- region rules -->
+  <div class="modal" id="ruleModal" hidden>
+    <div class="modal-box wide">
+      <header class="modal-h"><b>⚙ Auto-assign new enquiries to callers by region</b><button class="icon" data-close type="button" aria-label="Close">✕</button></header>
+      <div class="modal-b">
+        <label class="switch-row"><input type="checkbox" id="ruleOn"><span><b>Turn on automatic assignment</b><small>Every new website / QR enquiry is given to the next caller set for its region. Regions without callers stay unassigned.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="callOn"><span><b>Callers can call / WhatsApp the students assigned to them</b><small>The number is shown only for a single tap, every dial is logged, and more than 80 dials an hour alerts you.</small></span></label>
+        <div class="rule-grid" id="ruleGrid"></div>
+      </div>
+      <footer class="modal-f"><span></span><button class="btn primary" id="ruleSave" type="button">Save rules</button></footer>
+    </div>
+  </div>
+  <!-- call history -->
+  <div class="modal" id="histModal" hidden>
+    <div class="modal-box">
+      <header class="modal-h"><b id="histTitle">Call history</b><button class="icon" data-close type="button" aria-label="Close">✕</button></header>
+      <div class="modal-b" id="histBody"></div>
+    </div>
+  </div>
+
+  <section id="tab-cancel" class="tabpane" hidden><div id="cxRoot"></div></section>
+
+  <section id="tab-admissions" class="tabpane" hidden>
+    <div class="kpis adm-kpis" id="admKpis"></div>
+    <article class="card">
+      <header class="ch"><div><b>🎓 Admission forms &amp; fee payments</b><small>Counsellors, callers or you send a form link from a student's panel (📂). Students fill it, upload documents and pay. Verify payments here.</small></div>
+        <div class="ch-actions"><div class="seg-mini" id="admSeg"><button data-s="" class="on">All</button><button data-s="wait">Waiting for student</button><button data-s="sub">Submitted</button><button data-s="verify">To verify</button><button data-s="paid">Confirmed</button><button data-s="can">Cancelled</button></div>
+        <input id="admQ" type="search" placeholder="🔍 Name, ref, application no."></div></header>
+      <div class="table-wrap"><table class="adm-table"><thead><tr><th>Application</th><th>Student</th><th>Programme</th><th>Type</th><th>Status</th><th>Fee</th><th>Paid</th><th>Payments</th><th>Sent by</th><th></th></tr></thead><tbody id="admRows"></tbody></table></div>
+    </article>
+    <div class="grid g-2">
+      <article class="card">
+        <header class="ch"><div><b>💳 Fees &amp; payment options</b><small>What students see on the payment page</small></div></header>
+        <ul class="ready" id="payReady"></ul>
+        <form id="admSet" class="tform" autocomplete="off">
+          <div class="two"><label>Provisional admission fee (₹)<input name="provisionalFee" inputmode="numeric"></label>
+            <label>Permanent admission fee<select name="permanentMode"><option value="tuition">First-year tuition from the fee structure</option><option value="fixed">A fixed amount (below)</option></select></label></div>
+          <label>Fixed permanent fee (₹, only if chosen above)<input name="permanentFee" inputmode="numeric"></label>
+          <div class="two"><label>UPI ID (for the QR code)<input name="upiId" placeholder="e.g. yashinfotech@sbi"></label><label>Payee name<input name="payee"></label></div>
+          <div class="two"><label>Bank name<input name="bankName"></label><label>Account name<input name="accountName"></label></div>
+          <div class="two"><label>Account number<input name="accountNo"></label><label>IFSC<input name="ifsc"></label></div>
+          <label>Bank branch<input name="bankBranch"></label>
+          <label>Pay-at-campus note<input name="campusNote"></label>
+          <label>Reply-to email for student emails<input name="replyTo" type="email" placeholder="e.g. yashinfotech13@gmail.com"></label>
+          <label class="chk"><input type="checkbox" name="online"> Offer online payment (card / UPI / net banking via Razorpay) <span class="small muted" id="rzpState"></span></label>
+          <button class="btn primary" type="submit">Save payment settings</button>
+        </form>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>✉️ Student email set-up</b><small>Lets the CRM email form links and messages to students</small></div><span class="ai-state" id="mailState"></span></header>
+        <div id="mailSetup"></div>
+        <details class="fees"><summary><b>📋 Fee structure in use</b> <span class="small muted" id="feeYear"></span></summary><div class="table-wrap"><table><thead><tr><th>Level</th><th>School</th><th>Programme</th><th>Specialisation</th><th>Tuition / year</th></tr></thead><tbody id="feeRows"></tbody></table></div></details>
+      </article>
+    </div>
+  </section>
+  <!-- application detail -->
+  <div class="modal" id="appModal" hidden>
+    <div class="modal-box wide">
+      <header class="modal-h"><b id="appTitle">Application</b><button class="icon" data-close type="button" aria-label="Close">✕</button></header>
+      <div class="modal-b" id="appBody"></div>
+    </div>
+  </div>
+
+  <!--DEB-->
+  <section id="tab-deb" class="tabpane" hidden>
+    <article class="card deb-hero">
+      <div class="deb-head"><div><b>🎓 UGC-DEB — Online Learning admissions</b><small>Kept separate from enquiries: learners here are only what is sent to the DEB portal.</small></div><div class="deb-deadline" id="debDeadline"></div></div>
+      <ol class="deb-steps" id="debSteps"><li data-s="1"><b>1</b> Connect DEB</li><li data-s="2"><b>2</b> Add learners</li><li data-s="3"><b>3</b> Verify DEB-IDs</li><li data-s="4"><b>4</b> Push to DEB</li></ol>
+      <div class="deb-kpis" id="debKpis"></div>
+    </article>
+
+    <article class="card">
+      <header class="ch"><div><b>🔐 DEB connection</b><small id="debConnSum">HEI code, API keys and programme codes from your DEB portal login</small></div><div class="ch-actions"><button class="btn ghost" id="debConnToggle" type="button">Open</button></div></header>
+      <form id="debConn" class="deb-conn" hidden autocomplete="off">
+        <div class="deb-g3">
+          <label>DEB HEI / AISHE code <small>(sent as “UniversityName”)</small><input id="dHei" maxlength="30" placeholder="e.g. U-XXXX"></label>
+          <label>Last date to submit to DEB<input id="dDeadline" type="date"></label>
+          <label class="deb-chk"><input type="checkbox" id="dKeyQ" checked> Also send the key in the link (as in DEB's Postman sample)</label>
+        </div>
+        <div class="deb-g2">
+          <fieldset><legend>“Student details” API <small>(GetStudentDetails — to verify DEB-IDs)</small></legend>
+            <label>ClientID<input id="dSId" maxlength="80" placeholder="…_GetStudentDetails"></label><label>APIKey<input id="dSKey" type="password" maxlength="200" placeholder="leave blank to keep the saved key" autocomplete="new-password"></label></fieldset>
+          <fieldset><legend>“Admission” API <small>(GetAdmissionDetails — to push admissions)</small></legend>
+            <label>ClientID<input id="dAId" maxlength="80" placeholder="…_GetAdmissionDetails"></label><label>APIKey<input id="dAKey" type="password" maxlength="200" placeholder="leave blank to keep the saved key" autocomplete="new-password"></label></fieldset>
+        </div>
+        <b class="deb-sub">Programme codes <small>— copy each “Programme Map Code” and “Mode of Education” from DEB portal → Programme name and Code</small></b>
+        <div class="table-wrap"><table class="deb-map"><thead><tr><th>Programme in this system</th><th>DEB programme map code</th><th>Mode of education</th></tr></thead><tbody id="dMap"></tbody></table></div>
+        <div class="deb-save"><label>Confirm your admin password <small>(needed when the code or keys change)</small><input id="dPass" type="password" autocomplete="current-password"></label><button class="btn primary" type="submit">💾 Save DEB connection</button></div>
+        <p class="cc-hint">🔒 Keys are stored encrypted and are never shown again. Only the main admin can see this page. Every change is in the Security log.</p>
+      </form>
+    </article>
+
+    <article class="card">
+      <header class="ch"><div><b>👩‍🎓 Learners for DEB</b><small id="debListSum"></small></div>
+        <div class="ch-actions deb-actions">
+          <label class="btn ghost">📥 Import Excel<input type="file" id="debFile" accept=".xlsx,.xlsm" hidden></label>
+          <button class="btn ghost" id="debFromAdm" type="button">🎓 From admissions</button>
+          <button class="btn ghost" id="debAdd" type="button">➕ Add learner</button>
+          <a class="btn ghost" id="debExport" href="/api/deb/export.xlsx">⬇ Excel</a>
+        </div></header>
+      <div class="deb-bar">
+        <select id="debFilter"><option value="">All</option><option>Ready</option><option>Incomplete</option><option>Pushed</option><option>Failed</option></select>
+        <input id="debQ" type="search" placeholder="Search name, DEB-ID, enrolment no…">
+        <span class="deb-sel"><b id="debSelN">0</b> selected</span>
+        <button class="btn ghost" id="debBulk" type="button">✏️ Set for selected</button>
+        <button class="btn ghost" id="debVerify" type="button">🔎 Verify DEB-IDs</button>
+        <button class="btn primary" id="debPush" type="button">🚀 Push to DEB</button>
+      </div>
+      <div class="table-wrap"><table class="deb-table"><thead><tr><th><input type="checkbox" id="debAll" aria-label="Select all"></th><th>Learner</th><th>Programme · DEB code</th><th>DEB-ID</th><th>Enrolment · admission date</th><th>Status</th><th>What is missing / DEB reply</th><th></th></tr></thead><tbody id="debRows"></tbody></table></div>
+    </article>
+  </section>
+  <!--/DEB-->
+  <section id="tab-security" class="tabpane" hidden>
+    <div class="sec-grid">
+      <article class="card">
+        <header class="ch"><div><b>🛡️ Protection status</b><small>What keeps student data safe right now</small></div></header>
+        <ul class="sec-status" id="secStatus"></ul>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>🔑 Access control</b><small>Only you (main admin) can see full numbers and download data</small></div></header>
+        <label class="switch-row"><span class="lock-ic">🔒</span><span><b>Lock a staff account automatically</b><small>After this many copy / screenshot / print attempts within 1 hour, the counsellor or caller is signed out and locked. You get an alert and can unlock them in the Team tab.</small>
+          <select id="autoLock"><option value="3">after 3 attempts</option><option value="5">after 5 attempts</option><option value="10">after 10 attempts</option><option value="0">never (only report)</option></select></span></label>
+        <label class="switch-row"><input type="checkbox" id="allowReveal"><span><b>Let counsellors call / WhatsApp their own students directly</b><small>Off = counsellors only ever see 98XXXXXX10 (students still get the counsellor's WhatsApp number and can message first). When on, each call/chat is logged and you get an alert.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="otpRequired"><span><b>Students must verify their mobile with an OTP</b><small>Off = students submit the form without an OTP (no OTP SMS is sent). Turn on again once cheaper OTP SMS / WhatsApp is ready.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="studentMsgs"><span><b>Send confirmation SMS / WhatsApp to students</b><small>Off = no message is sent to students after they enquire (no SMS cost). Turn on once the official SMS pack / WhatsApp is ready.</small></span></label>
+        <label class="switch-row"><input type="checkbox" id="adminSms"><span><b>Also send my login code &amp; alerts by SMS</b><small>Off = your admin login code and all security / download alerts come by email only (no SMS cost).</small></span></label>
+        <p class="cc-hint">Sub-admins can never download Excel/PDF, open the admin dashboard, copy, print or screenshot the list without you being told.</p>
+      </article>
+      <article class="card">
+        <header class="ch"><div><b>🗄️ What the database really stores</b><small>Anyone opening the database directly sees only this</small></div></header>
+        <div class="raw" id="rawSample"></div>
+      </article>
+    </div>
+    <article class="card" id="apiCard">
+      <header class="ch"><div><b>🔌 API keys — connect other portals</b><small>Let your website, a partner portal or another CRM push students straight into this system. Only the main admin can create keys.</small></div>
+        <div class="ch-actions"><a class="btn ghost" id="apiDocs" href="/api/v1/docs" target="_blank" rel="noopener">📘 API guide</a> <button class="btn primary" id="apiNew" type="button">➕ New API key</button></div></header>
+      <form class="api-new" id="apiForm" hidden autocomplete="off">
+        <label>Key name<input id="apiName" maxlength="60" placeholder="e.g. College website, Partner portal" required></label>
+        <label>Allowed IP addresses <small>(optional, comma separated)</small><input id="apiIps" maxlength="300" placeholder="Leave empty = any server"></label>
+        <label class="api-chk"><input type="checkbox" id="apiRead"> Also allow reading a student's status by reference no. (no phone / email is ever returned)</label>
+        <label>Confirm your admin password<input id="apiPass" type="password" autocomplete="current-password" required></label>
+        <div class="api-btns"><button class="btn primary" type="submit">🔐 Create key</button> <button class="btn ghost" type="button" id="apiCancel">Cancel</button></div>
+      </form>
+      <div class="api-once" id="apiOnce" hidden></div>
+      <div class="table-wrap"><table class="sec-table api-table"><thead><tr><th>Name</th><th>Key</th><th>Permission</th><th>Allowed IPs</th><th>Created</th><th>Last used</th><th>Students added</th><th></th></tr></thead><tbody id="apiRows"></tbody></table></div>
+      <p class="cc-hint">Endpoint: <code id="apiEndpoint"></code> · A key works only for this college · 300 calls / 15 min · every call is in the Security log · revoke = stops at once.</p>
+    </article>
+    <article class="card">
+      <header class="ch"><div><b>🚨 Security log</b><small id="secSum"></small></div>
+        <div class="ch-actions"><select id="secSev"><option value="">All events</option><option value="high">⚠ Alerts only</option></select>
+        <button class="btn ghost" id="secTest">🔔 Send test alert</button> <button class="btn ghost" id="secSeen">✓ Mark alerts as seen</button></div></header>
+      <div class="table-wrap"><table class="sec-table"><thead><tr><th>When (IST)</th><th>Severity</th><th>Who</th><th>What happened</th><th>Details</th><th>IP / device</th></tr></thead><tbody id="secRows"></tbody></table></div>
+    </article>
+  </section>
+</main>
+<div class="tip" id="tip" hidden></div>
+<div class="toast" id="toast"></div>
+<!--DEB--><div class="modal" id="debModal" hidden><div class="modal-box wide"><header class="modal-h"><b id="debMTitle"></b><button class="icon" data-close type="button" aria-label="Close">✕</button></header><div class="modal-b" id="debMBody"></div></div></div><!--/DEB-->
+<script src="/guard.js"></script>
+<script src="/panel.js"></script>
+<script src="/help.js"></script>
+<script src="/admin/admin.js"></script>
+<script src="/api-keys.js"></script>
+<!--DEB--><script src="/deb-tab.js"></script><!--/DEB-->
+<script src="/cancel-tab.js"></script>
+<footer class="yi-foot" role="contentinfo">Admission CRM · Powered by <b>Yash&nbsp;InfoTech Pvt. Ltd.</b>, Pune</footer>
+<script src="/protect.js"></script>
+</body>
+</html>

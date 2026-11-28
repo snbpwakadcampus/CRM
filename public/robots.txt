@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /admin
+Disallow: /team
+Disallow: /platform
+Disallow: /api/
+Disallow: /apply/
+Disallow: /c/
