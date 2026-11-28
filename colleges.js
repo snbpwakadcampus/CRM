@@ -19,6 +19,7 @@ module.exports = function colleges(app, C) {
       slug: r.slug, isDefault: false, id: r.id, name: r.name, short: r.short, status: r.status, dbName: r.db_name, type: cfg.type === 'ol' ? 'ol' : 'regular',
       city: cfg.city || '', address: cfg.address || '', email: cfg.email || '', website: cfg.website || '', phone: cfg.phone || '', color: cfg.color || '#0B1F4B',
       tagline: cfg.tagline || '', academicYear: cfg.academicYear || '2027–28', feeYear: cfg.feeYear || `AY ${cfg.academicYear || '2027-28'}`, contacts: cfg.contacts || [],
+      chatName: cfg.chatName || '', knowledge: (cfg.knowledge && cfg.knowledge.text) || '',
       catalogue: build(cfg.catalogue || { UG: [], PG: [] }), rawCatalogue: cfg.catalogue || { UG: [], PG: [] }, hasLogo: !!r.logo,
       admin: { user: r.admin_user, hash: r.admin_hash, name: r.admin_name || 'Admin', email: r.admin_email || '', mobile: r.admin_mobile || '' },
       pool: null,
@@ -163,7 +164,7 @@ module.exports = function colleges(app, C) {
   app.get(['/api/platform/colleges/:slug', '/api/college/profile'], either, async (req, res) => {
     const r = await db.registry.get(slugOf(req)); if (!r) return res.status(404).json({ error: 'Not found' });
     const cfg = JSON.parse(r.config || '{}');
-    res.json({ college: { slug: r.slug, name: r.name, short: r.short, status: r.status, logo: r.logo || '', adminUser: r.admin_user, adminName: r.admin_name, adminEmail: r.admin_email, adminMobile: r.admin_mobile, ...cfg } });
+    res.json({ college: { slug: r.slug, name: r.name, short: r.short, status: r.status, logo: r.logo || '', adminUser: r.admin_user, adminName: r.admin_name, adminEmail: r.admin_email, adminMobile: r.admin_mobile, ...cfg, knowledge: undefined, knowledgeInfo: cfg.knowledge ? { chars: (cfg.knowledge.text || '').length, source: cfg.knowledge.source, at: cfg.knowledge.at } : null } });
   });
 
   // --- one Excel sheet comparing every college ---
@@ -282,6 +283,48 @@ module.exports = function colleges(app, C) {
     return cat;
   }
 
+
+  // ---------- chatbot knowledge: read the college's own website ----------
+  const dns = require('dns').promises, net = require('net');
+  const privateIp = (ip) => net.isIP(ip) === 4 ? /^(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(ip) : /^(::1|fc|fd|fe80)/i.test(ip);
+  async function safeGet(u) {
+    const url = new URL(u);
+    if (!/^https?:$/.test(url.protocol)) throw new Error('bad protocol');
+    const addrs = await dns.lookup(url.hostname, { all: true });
+    if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw new Error('blocked address');
+    const r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'AdmissionCRM-Chatbot/1.0', Accept: 'text/html' } });
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { const nx = new URL(r.headers.get('location'), url); if (nx.hostname.replace(/^www\./, '') !== url.hostname.replace(/^www\./, '')) throw new Error('redirect to another site'); return safeGet(nx.href); }
+    if (!r.ok || !/html|text/.test(r.headers.get('content-type') || '')) throw new Error('not a web page');
+    const buf = Buffer.from(await r.arrayBuffer()).subarray(0, 1500000);
+    return { html: buf.toString('utf8'), url: url.href };
+  }
+  const htmlText = (h) => h.replace(/<(script|style|noscript|svg|nav|footer|header)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<\/(p|div|li|h[1-6]|tr|br|section|article)>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&[a-z#0-9]+;/gi, ' ').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => l.length > 25).join('\n');
+  async function fetchKnowledge(site) {
+    let start = String(site || '').trim(); if (!start) return null;
+    if (!/^https?:\/\//i.test(start)) start = 'https://' + start;
+    try {
+      const first = await safeGet(start);
+      const host = new URL(first.url).hostname.replace(/^www\./, '');
+      const links = [...first.html.matchAll(/<a\s[^>]*href=["']([^"'#]+)["']/gi)].map((m) => { try { return new URL(m[1], first.url); } catch { return null; } })
+        .filter((u) => u && /^https?:$/.test(u.protocol) && u.hostname.replace(/^www\./, '') === host && /admission|course|program|fee|about|eligib|hostel|placement|contact|apply|campus|scholarship/i.test(u.pathname)).map((u) => u.href.split('#')[0]);
+      let text = htmlText(first.html);
+      for (const l of [...new Set(links)].slice(0, 5)) { try { text += '\n' + htmlText((await safeGet(l)).html); } catch { /* skip page */ } }
+      const seen = new Set(), lines = [];
+      for (const l of text.split('\n')) { const k = l.toLowerCase(); if (!seen.has(k)) { seen.add(k); lines.push(l.slice(0, 400)); } }
+      const out = lines.join('\n').slice(0, 14000);
+      return out.length > 200 ? { text: out, source: first.url, at: new Date().toISOString() } : null;
+    } catch (e) { console.warn('knowledge fetch', site, e.message); return null; }
+  }
+  // email the new college admin their login details
+  const esc2 = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  async function mailLogin(to, { college, user, password, links, reset }) {
+    const subject = `${college}: your admission CRM ${reset ? 'new password' : 'login details'}`;
+    const text = `Hello,\n\n${reset ? 'Your admin password for' : 'Your admission CRM is ready for'} ${college}.\n\nAdmin login page: ${links.admin}\nUsername: ${user}\nPassword: ${password}\n\nStudent enquiry form: ${links.form}\nQR poster (print): ${links.poster}\n\nFor safety, please change your password after your first login and do not share this email.\n\n- Admission CRM`;
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>${esc2(college)} - ${reset ? 'new admin password' : 'your admission CRM is ready'}</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:20px;border-radius:0 0 10px 10px"><p style="margin:0 0 10px"><a href="${esc2(links.admin)}" style="background:#0B1F4B;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;display:inline-block">Open admin login</a></p><table style="font-size:15px;margin:10px 0"><tr><td style="padding:4px 14px 4px 0;color:#64748b">Username</td><td><b>${esc2(user)}</b></td></tr><tr><td style="padding:4px 14px 4px 0;color:#64748b">Password</td><td><b style="font-family:monospace">${esc2(password)}</b></td></tr></table><p style="font-size:14px;margin:8px 0">Admin login: <a href="${esc2(links.admin)}">${esc2(links.admin)}</a><br>Student enquiry form: <a href="${esc2(links.form)}">${esc2(links.form)}</a><br>QR poster: <a href="${esc2(links.poster)}">${esc2(links.poster)}</a></p><p style="color:#64748b;font-size:13px;margin:12px 0 0">Please change your password after the first login and do not share this email.</p></div></div>`;
+    try { await C.mail({ to, subject, text, html, name: 'Admission CRM' }); return { ok: true }; } catch (e) { console.error('login email', e.message); return { ok: false, error: String(e.message).slice(0, 120) }; }
+  }
+
   // --- create / update a college ---
   const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
   function readCollege(b) {
@@ -289,6 +332,8 @@ module.exports = function colleges(app, C) {
       type: b.type === 'ol' ? 'ol' : 'regular', city: C.clean(b.city, 60), address: C.clean(b.address, 160), email: C.clean(b.email, 120), website: C.clean(b.website, 120), phone: String(b.phone || '').replace(/\D/g, '').slice(-10),
       tagline: C.clean(b.tagline, 200), academicYear: C.clean(b.academicYear, 12) || '2027–28', feeYear: C.clean(b.feeYear, 60), color: /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '#0B1F4B',
       contacts: (Array.isArray(b.contacts) ? b.contacts : []).map((c) => ({ name: C.clean(c.name, 60), phone: String(c.phone || '').replace(/\D/g, '').slice(-10) })).filter((c) => c.name && /^[6-9]\d{9}$/.test(c.phone)).slice(0, 4),
+      chatName: C.clean(b.chatName, 40),
+      knowledge: b.knowledge && typeof b.knowledge === 'object' && typeof b.knowledge.text === 'string' ? { text: b.knowledge.text.slice(0, 14000), source: C.clean(b.knowledge.source || '', 160), at: b.knowledge.at || '' } : undefined,
       catalogue: rowsToCatalogue(Array.isArray(b.programmes) ? b.programmes : []) } };
     return out;
   }
@@ -313,13 +358,16 @@ module.exports = function colleges(app, C) {
     const password = String(b.adminPassword || '') || C.genPassword();
     if (password.length < 8) return res.status(400).json({ error: 'Admin password must be at least 8 characters.' });
     const dbName = 'crm_' + slug.replace(/-/g, '_');
+    if (c.cfg.website) { const k = await fetchKnowledge(c.cfg.website); if (k) c.cfg.knowledge = k; }
     try { await db.createDatabase(dbName); } catch (e) { return res.status(500).json({ error: 'Could not create the database for this college: ' + e.message.slice(0, 150) }); }
     await db.registry.insert({ slug, name: c.name, short: c.short, db_name: dbName, config: JSON.stringify(c.cfg), logo, admin_user: adminUser, admin_hash: await bcrypt.hash(password, 12),
       admin_name: C.clean(b.adminName, 60) || 'Admin', admin_email: adminEmail, admin_mobile: String(b.adminMobile || '').replace(/\D/g, '').slice(-10), status: 'active' });
     try { await load(slug, true); } catch (e) { return res.status(500).json({ error: 'College saved, but its database could not be prepared: ' + e.message.slice(0, 150) }); }
     C.audit(req, 'college_created', `${c.cfg.type === 'ol' ? '[Online Learning] ' : ''}${c.name} (/c/${slug}) · ${c.cfg.catalogue.UG.length + c.cfg.catalogue.PG.length} programmes · own database ${dbName}`, 'high');
     const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`;
-    res.json({ ok: true, slug, password, adminUser, links: { form: `${origin}/c/${slug}/`, admin: `${origin}/c/${slug}/admin/login`, poster: `${origin}/c/${slug}/qr-poster.pdf` } });
+    const links = { form: `${origin}/c/${slug}/`, admin: `${origin}/c/${slug}/admin/login`, poster: `${origin}/c/${slug}/qr-poster.pdf` };
+    const mailed = await mailLogin(adminEmail, { college: c.name, user: adminUser, password, links });
+    res.json({ ok: true, slug, password, adminUser, links, emailed: mailed.ok, emailTo: adminEmail, emailError: mailed.error, learnedWebsite: !!c.cfg.knowledge });
   });
   app.put(['/api/platform/colleges/:slug', '/api/college/profile'], either, C.requireXhr, C.express.json({ limit: '1mb' }), async (req, res) => {
     const r = await db.registry.get(slugOf(req)); if (!r) return res.status(404).json({ error: 'Not found' });
@@ -329,6 +377,9 @@ module.exports = function colleges(app, C) {
     if (b.name !== undefined) {
       const c = readCollege({ ...JSON.parse(r.config || '{}'), ...b, programmes: b.programmes || catalogueRows(JSON.parse(r.config || '{}').catalogue) });
       if (c.name.length < 3 || !c.short) return res.status(400).json({ error: 'Enter the college name and short code.' });
+      const oldCfg = JSON.parse(r.config || '{}');
+      if (c.cfg.website && (c.cfg.website !== oldCfg.website || b.refreshKnowledge || !(oldCfg.knowledge && oldCfg.knowledge.text))) { const k = await fetchKnowledge(c.cfg.website); if (k) c.cfg.knowledge = k; }
+      if (!c.cfg.website) delete c.cfg.knowledge;
       Object.assign(upd, { name: c.name, short: c.short, config: JSON.stringify(c.cfg) });
       if (b.adminEmail !== undefined) upd.admin_email = C.clean(b.adminEmail, 120);
       if (b.adminName !== undefined) upd.admin_name = C.clean(b.adminName, 60);
@@ -339,7 +390,9 @@ module.exports = function colleges(app, C) {
     if (b.resetPassword) { password = C.genPassword(); upd.admin_hash = await bcrypt.hash(password, 12); }
     await db.registry.update(r.slug, upd); cache.delete(r.slug);
     C.audit(req, 'college_updated', `${r.name}: ${Object.keys(upd).join(', ')}${password ? ' (admin password reset)' : ''}`, b.status || password ? 'high' : 'medium');
-    res.json({ ok: true, password });
+    let mailed;
+    if (password && r.admin_email) { const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`; mailed = await mailLogin(r.admin_email, { college: r.name, user: r.admin_user, password, reset: true, links: { form: `${origin}/c/${r.slug}/`, admin: `${origin}/c/${r.slug}/admin/login`, poster: `${origin}/c/${r.slug}/qr-poster.pdf` } }); }
+    res.json({ ok: true, password, emailed: mailed ? mailed.ok : undefined, emailTo: mailed ? r.admin_email : undefined });
   });
   const catalogueRows = (cat) => Object.entries(cat || {}).flatMap(([lv, list]) => list.flatMap(([school, name, , specs]) => specs.map(([branch, fee]) => ({ level: lv, school, programme: name, branch, fee }))));
   app.get(['/api/platform/colleges/:slug/programmes', '/api/college/programmes'], either, async (req, res) => {
