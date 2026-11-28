@@ -137,6 +137,16 @@ function feeReply(q, L) {
   return fill(L.feeFrom, { yr }) + '\n' + Object.entries(by).map(([p, f]) => `• ${p}: ${Math.min(...f) === Math.max(...f) ? inr(f[0]) : inr(Math.min(...f)) + ' – ' + inr(Math.max(...f))}`).join('\n') + '\n\n' + L.feeAsk;
 }
 
+const STOP = new Set('the and for are you your what how when where which who with from this that have has can will about tell please give any there their our was were does did is it in on of to a an at by be or me my we us i do not no yes info information details detail'.split(' '));
+function knowledgeReply(q, t) {
+  const kn = String(t.knowledge || ''); if (!kn) return '';
+  const words = [...new Set(String(q).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w)))];
+  if (!words.length) return '';
+  const passages = kn.split('\n').flatMap((l) => (l.length > 260 ? l.match(/.{1,240}(\s|$)/g) || [l] : [l])).map((s) => s.trim()).filter((s) => s.length > 30);
+  const scored = passages.map((p) => { const pl = p.toLowerCase(); return { p, s: words.filter((w) => pl.includes(w)).length }; }).filter((x) => x.s >= Math.min(2, words.length)).sort((a, b) => b.s - a.s).slice(0, 2);
+  return scored.length ? scored.map((x) => '• ' + x.p).join('\n') : '';
+}
+
 function answer(text, opts = {}) {
   const t = tenant.cur();
   const raw = String(text || '').trim().slice(0, 500);
@@ -155,7 +165,7 @@ function answer(text, opts = {}) {
     case 'contact': reply = fill(L.contact, v) + (t.email ? '\n' + fill(L.email, v) : ''); break;
     case 'location': reply = `📍 ${v.addr}` + (t.email || contacts ? '\n\n' + fill(L.contact, v) : ''); break;
     case 'about': reply = t.isDefault ? L.aboutMain : fill(L.aboutCollege, v); break;
-    case 'fallback': reply = fill(L.fallback, { more }); break;
+    case 'fallback': { const kr = knowledgeReply(q, t); reply = kr ? `${kr}${t.website ? '\n\n🌐 ' + t.website : ''}` : fill(L.fallback, { more }); break; }
     default: reply = fill(L[intent], v);
   }
   return { reply, intent, lang, chips: L.chips, action: intent === 'callback' ? 'callback' : undefined };
