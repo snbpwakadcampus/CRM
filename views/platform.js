@@ -101,7 +101,7 @@
     if (e.target.closest('.reset')) {
       if (!confirm(`Create a new password for the ${c.short} admin (${c.adminUser})? The old password stops working.`)) return;
       const j = await api(`/api/platform/colleges/${slug}`, { method: 'PUT', body: JSON.stringify({ resetPassword: true }) });
-      if (j.ok) prompt(`New password for ${c.adminUser} — copy it now, it is shown only once:`, j.password); else toast(j.error); return;
+      if (j.ok) prompt(`New password for ${c.adminUser} — copy it now, it is shown only once.${j.emailed ? ' It was also emailed to ' + j.emailTo + '.' : ''}`, j.password); else toast(j.error); return;
     }
     if (e.target.closest('.edit')) openWizard(slug);
   });
@@ -176,7 +176,7 @@
     return '';
   }
   const payload = () => ({ name: val('#fName'), short: val('#fShort'), slug: val('#fSlug'), city: val('#fCity'), address: val('#fAddress'), email: val('#fEmail'), phone: val('#fPhone'), website: val('#fWebsite'),
-    type: ($('input[name=ctype]:checked') || {}).value || 'regular', academicYear: val('#fAY'), feeYear: val('#fFeeYear'), color: $('#fColor').value, tagline: val('#fTagline'), logo: LOGO,
+    type: ($('input[name=ctype]:checked') || {}).value || 'regular', academicYear: val('#fAY'), feeYear: val('#fFeeYear'), color: $('#fColor').value, tagline: val('#fTagline'), chatName: val('#fChatName'), logo: LOGO,
     contacts: $$('#contacts .pf-crow').map((d) => ({ name: $('.cn', d).value.trim(), phone: $('.cp', d).value.replace(/\D/g, '') })).filter((c) => c.name),
     programmes: ROWS.filter((r) => r.programme.trim()), adminName: val('#aName'), adminEmail: val('#aEmail'), adminMobile: val('#aMobile'), adminUser: val('#aUser'), adminPassword: $('#aPass').value });
   $('#back').addEventListener('click', () => showStep(step - 1));
@@ -193,7 +193,7 @@
     if (EDIT) { toast('💾 Saved — students see the new details at once'); if (SELF) { setTimeout(() => { location.href = (window.__b || '') + '/admin'; }, 1200); return; } wiz.hidden = true; load(); return; }
     $('#done').innerHTML = `<div class="pf-done"><div class="pf-big">🎉</div><h3>${esc(val('#fName'))} is live!</h3><p class="muted">It has its own database, its own links and its own admin login.</p>
       <div class="pf-links">${[['📝 Student enquiry form', j.links.form], ['🔐 Admin login', j.links.admin], ['📱 QR poster (print)', j.links.poster]].map(([l, u]) => `<div><b>${l}</b><code>${esc(u)}</code><button class="btn ghost xs copy2" data-u="${esc(u)}" type="button">📋</button></div>`).join('')}</div>
-      <div class="pf-cred"><b>Admin username:</b> <code>${esc(j.adminUser)}</code><br><b>Password:</b> <code>${esc(j.password)}</code> <button class="btn ghost xs copy2" data-u="${esc(j.password)}" type="button">📋</button><br><small>⚠ Copy the password now — it is shown only once. The admin can be given a new one anytime with “Reset admin password”.</small></div></div>`;
+      <div class="pf-cred"><b>Admin username:</b> <code>${esc(j.adminUser)}</code><br><b>Password:</b> <code>${esc(j.password)}</code> <button class="btn ghost xs copy2" data-u="${esc(j.password)}" type="button">📋</button><br><br><b>📧 Login email:</b> ${j.emailed ? '✅ sent to ' + esc(j.emailTo) : '⚠ could not be sent (' + esc(j.emailError || 'email not set up') + ') — share the details above yourself'}<br><b>🤖 Chatbot:</b> ${j.learnedWebsite ? '✅ learned from the college website' : 'uses the programmes, fees and contacts you entered (add a website to teach it more)'}<br><small>⚠ Copy the password now — it is shown only once. The admin can be given a new one anytime with “Reset admin password”.</small></div></div>`;
     $$('.copy2').forEach((b) => b.addEventListener('click', () => navigator.clipboard.writeText(b.dataset.u).then(() => toast('📋 Copied'))));
     showStep(4); load();
   });
@@ -207,7 +207,7 @@
       const [a, b] = await Promise.all([api(PROFILE(slug)), api(PROGS(slug))]);
       if (!a.ok) return toast(a.error || 'Could not load');
       const c = a.college;
-      Object.entries({ '#fName': c.name, '#fShort': c.short, '#fSlug': c.slug, '#fCity': c.city, '#fAddress': c.address, '#fEmail': c.email, '#fPhone': c.phone, '#fWebsite': c.website, '#fAY': c.academicYear, '#fFeeYear': c.feeYear, '#fTagline': c.tagline, '#aName': c.adminName, '#aEmail': c.adminEmail, '#aMobile': c.adminMobile })
+      Object.entries({ '#fName': c.name, '#fShort': c.short, '#fSlug': c.slug, '#fCity': c.city, '#fAddress': c.address, '#fEmail': c.email, '#fPhone': c.phone, '#fWebsite': c.website, '#fAY': c.academicYear, '#fFeeYear': c.feeYear, '#fTagline': c.tagline, '#fChatName': c.chatName, '#aName': c.adminName, '#aEmail': c.adminEmail, '#aMobile': c.adminMobile })
         .forEach(([s, v]) => { $(s).value = v || ''; });
       $('#fColor').value = c.color || '#0B1F4B'; setLogo(c.logo); $(`input[name=ctype][value=${c.type === 'ol' ? 'ol' : 'regular'}]`).checked = true; (c.contacts || []).forEach(contactRow); ROWS = b.rows || [];
     } else contactRow();
