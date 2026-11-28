@@ -131,6 +131,7 @@ app.use(helmet({
 app.use(require('compression')());
 // Colleges platform: /c/<code>/… runs the same CRM for another college with its own database (see colleges.js)
 const CC = { express, requireXhr };
+CC.mail = (m) => { if (!mailer) return Promise.reject(new Error('Email is not set up on this server')); return mailer.sendMail(m); };
 const collegesApi = require('./colleges')(app, CC);
 const jsonSmall = express.json({ limit: '20kb' });
 app.use((req, res, next) => (req.path === '/api/v1/enquiries' ? next() : jsonSmall(req, res, next))); // the API route parses larger batches itself
