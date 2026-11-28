@@ -383,16 +383,20 @@ module.exports = function colleges(app, C) {
       Object.assign(upd, { name: c.name, short: c.short, config: JSON.stringify(c.cfg) });
       if (b.adminEmail !== undefined) upd.admin_email = C.clean(b.adminEmail, 120);
       if (b.adminName !== undefined) upd.admin_name = C.clean(b.adminName, 60);
+      if (b.adminEmail !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(upd.admin_email)) return res.status(400).json({ error: 'Enter a valid admin email — login codes go there.' });
+      if (b.adminUser !== undefined && !isSelf(req) && String(b.adminUser).trim()) { const u = C.clean(b.adminUser, 30).toLowerCase(); if (!/^[a-z0-9._-]{3,30}$/.test(u)) return res.status(400).json({ error: 'Admin username: 3–30 letters / numbers.' }); upd.admin_user = u; }
       if (b.adminMobile !== undefined) upd.admin_mobile = String(b.adminMobile || '').replace(/\D/g, '').slice(-10);
     }
     if (b.logo !== undefined) { try { upd.logo = b.logo ? checkLogo(b.logo) : null; } catch (e) { return res.status(400).json({ error: e.message }); } }
     let password;
     if (b.resetPassword) { password = C.genPassword(); upd.admin_hash = await bcrypt.hash(password, 12); }
+    else if (b.adminPassword && !isSelf(req)) { password = String(b.adminPassword); if (password.length < 8) return res.status(400).json({ error: 'Admin password must be at least 8 characters.' }); upd.admin_hash = await bcrypt.hash(password, 12); }
     await db.registry.update(r.slug, upd); cache.delete(r.slug);
     C.audit(req, 'college_updated', `${r.name}: ${Object.keys(upd).join(', ')}${password ? ' (admin password reset)' : ''}`, b.status || password ? 'high' : 'medium');
     let mailed;
-    if (password && r.admin_email) { const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`; mailed = await mailLogin(r.admin_email, { college: r.name, user: r.admin_user, password, reset: true, links: { form: `${origin}/c/${r.slug}/`, admin: `${origin}/c/${r.slug}/admin/login`, poster: `${origin}/c/${r.slug}/qr-poster.pdf` } }); }
-    res.json({ ok: true, password, emailed: mailed ? mailed.ok : undefined, emailTo: mailed ? r.admin_email : undefined });
+    const mailTo = upd.admin_email || r.admin_email, mailUser = upd.admin_user || r.admin_user;
+    if (password && mailTo) { const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`; mailed = await mailLogin(mailTo, { college: upd.name || r.name, user: mailUser, password, reset: true, links: { form: `${origin}/c/${r.slug}/`, admin: `${origin}/c/${r.slug}/admin/login`, poster: `${origin}/c/${r.slug}/qr-poster.pdf` } }); }
+    res.json({ ok: true, password, emailed: mailed ? mailed.ok : undefined, emailTo: mailed ? mailTo : undefined });
   });
   const catalogueRows = (cat) => Object.entries(cat || {}).flatMap(([lv, list]) => list.flatMap(([school, name, , specs]) => specs.map(([branch, fee]) => ({ level: lv, school, programme: name, branch, fee }))));
   app.get(['/api/platform/colleges/:slug/programmes', '/api/college/programmes'], either, async (req, res) => {
