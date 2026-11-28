@@ -161,12 +161,13 @@
   $('#typeBtn').addEventListener('click', () => { $('#typeBox').hidden = !$('#typeBox').hidden; if (!$('#typeBox').hidden) $('#typeText').focus(); });
   $('#parseText').addEventListener('click', () => { const t = $('#typeText').value.trim(); if (t) parse('text', t, 'text/plain'); });
 
+  const lastStep = () => (EDIT && SELF ? 2 : 3); // a college admin editing its own profile has no admin-account step
   function showStep(n) {
     step = n; $$('.pf-step', wiz).forEach((s) => { s.hidden = +s.dataset.step !== n; });
     $$('#steps li').forEach((li, i) => { li.classList.toggle('on', i + 1 === n); li.classList.toggle('done', i + 1 < n); });
-    $('#back').hidden = n === 1 || n === 4; $('#next').textContent = n === 4 ? 'Close' : n === 3 || (EDIT && n === 2) ? (EDIT ? '💾 Save changes' : '🚀 Create college') : 'Next →';
+    $('#back').hidden = n === 1 || n === 4; $('#next').textContent = n === 4 ? 'Close' : n === lastStep() ? (EDIT ? '💾 Save changes' : '🚀 Create college') : 'Next →';
     $('#wizErr').textContent = '';
-    $('#steps li:nth-child(3)').hidden = !!EDIT; $('#steps li:nth-child(4)').hidden = !!EDIT;
+    $('#steps li:nth-child(3)').hidden = !!(EDIT && SELF); $('#steps li:nth-child(4)').hidden = !!EDIT;
   }
   const val = (s) => $(s).value.trim();
   function check(n) {
@@ -184,7 +185,7 @@
     if (step === 4) { wiz.hidden = true; return; }
     if (SELF && step === 1) { const err0 = check(1); if (err0) { $('#wizErr').textContent = err0; return; } }
     const err = check(step); if (err) { $('#wizErr').textContent = err; return; }
-    const last = EDIT ? 2 : 3;
+    const last = lastStep();
     if (step < last) return showStep(step + 1);
     $('#next').disabled = true; $('#next').textContent = EDIT ? 'Saving…' : 'Creating the college and its database…';
     const j = EDIT ? await api(PROFILE(EDIT), { method: 'PUT', body: JSON.stringify(payload()) }) : await api('/api/platform/colleges', { method: 'POST', body: JSON.stringify(payload()) });
@@ -202,12 +203,13 @@
     EDIT = slug || null; slugTouched = false; $('#contacts').innerHTML = ''; ROWS = []; setLogo('');
     $$('.pf-step input:not([type=file]):not([type=color]):not([type=radio]), .pf-step textarea', wiz).forEach((i) => { i.value = ''; });
     $('#fAY').value = '2027–28'; $('#aUser').value = 'admin'; $('input[name=ctype][value=regular]').checked = true; $('#fColor').value = '#0B1F4B'; $('#typeBox').hidden = true;
+    $('#aPass').placeholder = EDIT ? 'blank = keep current' : '';
     $('#fSlug').disabled = !!EDIT; $('#wizTitle').textContent = EDIT ? '✏️ Edit college' : '➕ Create a college';
     if (EDIT) {
       const [a, b] = await Promise.all([api(PROFILE(slug)), api(PROGS(slug))]);
       if (!a.ok) return toast(a.error || 'Could not load');
       const c = a.college;
-      Object.entries({ '#fName': c.name, '#fShort': c.short, '#fSlug': c.slug, '#fCity': c.city, '#fAddress': c.address, '#fEmail': c.email, '#fPhone': c.phone, '#fWebsite': c.website, '#fAY': c.academicYear, '#fFeeYear': c.feeYear, '#fTagline': c.tagline, '#fChatName': c.chatName, '#aName': c.adminName, '#aEmail': c.adminEmail, '#aMobile': c.adminMobile })
+      Object.entries({ '#fName': c.name, '#fShort': c.short, '#fSlug': c.slug, '#fCity': c.city, '#fAddress': c.address, '#fEmail': c.email, '#fPhone': c.phone, '#fWebsite': c.website, '#fAY': c.academicYear, '#fFeeYear': c.feeYear, '#fTagline': c.tagline, '#fChatName': c.chatName, '#aName': c.adminName, '#aEmail': c.adminEmail, '#aMobile': c.adminMobile, '#aUser': c.adminUser })
         .forEach(([s, v]) => { $(s).value = v || ''; });
       $('#fColor').value = c.color || '#0B1F4B'; setLogo(c.logo); $(`input[name=ctype][value=${c.type === 'ol' ? 'ol' : 'regular'}]`).checked = true; (c.contacts || []).forEach(contactRow); ROWS = b.rows || [];
     } else contactRow();
