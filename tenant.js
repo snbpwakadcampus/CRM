@@ -19,6 +19,7 @@ function brand(text) {
   const t = cur();
   if (t.isDefault || text == null) return text;
   return String(text)
+    .replace(/Ask Yash InfoTech/g, t.chatName || `Ask ${t.short || t.name}`)
     .replace(/Yash InfoTech, Pune/g, `${t.name}${t.city ? ', ' + t.city : ''}`)
     .replace(/Pune, Maharashtra/g, t.address || t.city || '')
     .replace(/yashinfotech13@gmail\.com/g, t.email || '')
