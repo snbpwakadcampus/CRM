@@ -24,7 +24,16 @@
     <button type="submit" class="btn primary wide">Sign in</button>
     <p class="sec-note">🔐 Protected area · every sign-in and action is recorded</p>
     <p class="err" id="err" role="alert"></p>
+    <button type="button" class="link-btn" id="forgotBtn">Forgot password?</button>
     <a class="back" href="/">← Back to enquiry form</a>
+  </form>
+  <form class="login-card forgot-card" id="forgotForm" hidden autocomplete="off">
+    <h1>Forgot password?</h1>
+    <p class="login-sub">Enter your username or email. If your account has an email address, we will send you a link to set a new password.</p>
+    <label>Username or email<input name="who" maxlength="120" required></label>
+    <button type="submit" class="btn primary wide">Send reset link</button>
+    <p class="ok-msg" id="forgotMsg" role="status"></p>
+    <button type="button" class="link-btn" id="forgotBack">← Back to sign in</button>
   </form>
 <script src="/login.js"></script>
 <footer class="yi-foot" role="contentinfo">Admission CRM · Powered by <b>Yash&nbsp;InfoTech Pvt. Ltd.</b>, Pune</footer>

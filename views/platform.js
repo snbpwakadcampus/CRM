@@ -12,7 +12,8 @@
   const num = (n) => Number(n || 0).toLocaleString('en-IN');
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
   const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 3200); };
-  const ago = (iso) => { if (!iso) return 'no enquiries yet'; const h = (Date.now() - new Date(iso)) / 36e5; return h < 1 ? 'last enquiry < 1 h ago' : h < 48 ? `last enquiry ${Math.round(h)} h ago` : `last enquiry ${Math.round(h / 24)} days ago`; };
+  const ago = (iso) => { if (!iso) return 'No enquiries yet'; const h = (Date.now() - new Date(iso)) / 36e5, d = Math.round(h / 24); return h < 1 ? 'Last enquiry less than 1 hour ago' : h < 48 ? `Last enquiry ${Math.round(h)} ${Math.round(h) === 1 ? 'hour' : 'hours'} ago` : `Last enquiry ${d} days ago`; };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   setInterval(() => { const lc = $('#liveClock'); if (lc) lc.textContent = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); }, 1000);
   $('#logout').addEventListener('click', async () => { await api('/api/admin/logout', { method: 'POST' }); location.href = '/admin/login'; });
 
@@ -72,7 +73,7 @@
       const s = c.stats || {}, full = (p) => DATA.origin + p;
       return `<article class="pf-card ${c.status !== 'active' ? 'off' : ''}" data-slug="${esc(c.slug)}">
         <div class="pf-c-top"><div class="pf-c-logo">${c.logo ? `<img src="/c/${esc(c.slug)}/logo" alt="">` : c.main ? '🎓' : esc(c.short.slice(0, 3))}</div>
-          <div class="pf-c-name"><b>${esc(c.name)}</b><small>${esc(c.city || '')}${c.main ? ' · main portal' : ` · ${c.programmes} programmes`}</small>${c.type === 'ol' ? '<span class="pf-ol">🌐 Online Learning · DEB</span>' : ''}</div>
+          <div class="pf-c-name"><b>${esc(c.name)}</b><small>${[c.city, c.main ? 'Main portal' : plural(c.programmes || 0, 'programme')].filter(Boolean).map(esc).join(' · ')}</small>${c.type === 'ol' ? '<span class="pf-ol">🌐 Online Learning · DEB</span>' : ''}</div>
           <span class="pf-st ${c.status === 'active' ? 'on' : ''}">${c.status === 'active' ? '● Live' : '⏸ Suspended'}</span></div>
         ${c.error ? `<div class="pf-err">⚠ ${esc(c.error)}</div>` : `<div class="pf-c-stats"><div><b>${num(s.total)}</b><small>Enquiries</small></div><div><b>${num(s.today)}</b><small>Today</small></div><div><b>${num(s.admitted)}</b><small>Admitted</small></div><div><b>${pct(s.admitted, s.total)}%</b><small>Conversion</small></div></div>
         ${spark(s.trend)}<div class="pf-c-meta">${esc(ago(s.lastAt))}${s.apiKeys ? ` · 🔌 ${s.apiKeys} API key${s.apiKeys > 1 ? 's' : ''}` : ''}${s.debPushed !== null && s.debPushed !== undefined ? ` · 🎓 ${s.debPushed} sent to DEB` : ''}${s.untouched ? ` · <span class="warn">${s.untouched} waiting for a call</span>` : ''}</div>`}
@@ -82,7 +83,7 @@
           <a class="btn ghost xs" href="${esc(c.links.form)}" target="_blank" rel="noopener">📝 Form ↗</a>
           <a class="btn ghost xs" href="${esc(c.links.poster)}" target="_blank" rel="noopener">📱 QR poster</a>
           <a class="btn xs wa" href="https://wa.me/?text=${encodeURIComponent(`Admissions open at ${c.name}. Fill the enquiry form: ${full(c.links.form)}`)}" target="_blank" rel="noopener">💬 Share</a>
-          ${c.main ? '' : `<button class="btn ghost xs edit" type="button">✏️ Edit</button><button class="btn ghost xs reset" type="button">🔑 Reset admin password</button><button class="btn ghost xs toggle" type="button">${c.status === 'active' ? '⏸ Suspend' : '▶ Activate'}</button>`}
+          ${c.main ? '' : `<button class="btn ghost xs edit" type="button">✏️ Edit</button><button class="btn ghost xs sendlogin" type="button">📧 Send login details</button><button class="btn ghost xs reset" type="button">🔑 New password on screen</button><button class="btn ghost xs toggle" type="button">${c.status === 'active' ? '⏸ Suspend' : '▶ Activate'}</button>`}
         </div></article>`;
     }).join('') || '<p class="muted">No college matches.</p>';
   }
@@ -97,6 +98,10 @@
       const to = c.status === 'active' ? 'suspended' : 'active';
       if (to === 'suspended' && !confirm(`Suspend ${c.name}? Its form and dashboard links stop working until you activate it again. No data is deleted.`)) return;
       const j = await api(`/api/platform/colleges/${slug}`, { method: 'PUT', body: JSON.stringify({ status: to }) }); toast(j.ok ? (to === 'active' ? '▶ Activated' : '⏸ Suspended') : j.error); load(); return;
+    }
+    if (e.target.closest('.sendlogin')) {
+      if (!confirm(`Email a NEW one-time password to the ${c.short} admin? Their current password stops working.`)) return;
+      const j = await api(`/api/platform/colleges/${slug}/send-login`, { method: 'POST' }); if (j.ok) toast(`📧 One-time password sent to ${j.to}`); else if (j.password) prompt(`Email failed (${j.error}). One-time password for ${c.adminUser} — share it yourself:`, j.password); else toast(j.error || 'Could not send'); return;
     }
     if (e.target.closest('.reset')) {
       if (!confirm(`Create a new password for the ${c.short} admin (${c.adminUser})? The old password stops working.`)) return;
@@ -194,7 +199,8 @@
     if (EDIT) { toast('💾 Saved — students see the new details at once'); if (SELF) { setTimeout(() => { location.href = (window.__b || '') + '/admin'; }, 1200); return; } wiz.hidden = true; load(); return; }
     $('#done').innerHTML = `<div class="pf-done"><div class="pf-big">🎉</div><h3>${esc(val('#fName'))} is live!</h3><p class="muted">It has its own database, its own links and its own admin login.</p>
       <div class="pf-links">${[['📝 Student enquiry form', j.links.form], ['🔐 Admin login', j.links.admin], ['📱 QR poster (print)', j.links.poster]].map(([l, u]) => `<div><b>${l}</b><code>${esc(u)}</code><button class="btn ghost xs copy2" data-u="${esc(u)}" type="button">📋</button></div>`).join('')}</div>
-      <div class="pf-cred"><b>Admin username:</b> <code>${esc(j.adminUser)}</code><br><b>Password:</b> <code>${esc(j.password)}</code> <button class="btn ghost xs copy2" data-u="${esc(j.password)}" type="button">📋</button><br><br><b>📧 Login email:</b> ${j.emailed ? '✅ sent to ' + esc(j.emailTo) : '⚠ could not be sent (' + esc(j.emailError || 'email not set up') + ') — share the details above yourself'}<br><b>🤖 Chatbot:</b> ${j.learnedWebsite ? '✅ learned from the college website' : 'uses the programmes, fees and contacts you entered (add a website to teach it more)'}<br><small>⚠ Copy the password now — it is shown only once. The admin can be given a new one anytime with “Reset admin password”.</small></div></div>`;
+      ${j.emailed ? `<div class="pf-cred"><b>📧 Login details emailed to</b> <code>${esc(j.adminEmail)}</code><br><b>Admin username:</b> <code>${esc(j.adminUser)}</code><br><small>A one-time password was emailed (valid 72 hours); the admin sets their own password at first sign-in. Use “📧 Send login details” on the college card to send a fresh one.</small></div>`
+        : `<div class="pf-cred"><b>Admin username:</b> <code>${esc(j.adminUser)}</code><br>${j.password ? `<b>Password:</b> <code>${esc(j.password)}</code> <button class="btn ghost xs copy2" data-u="${esc(j.password)}" type="button">📋</button><br>` : ''}<small>⚠ The login email could not be sent (${esc(j.emailError || '')}). ${j.password ? 'Copy the password now — it is shown only once.' : 'Share the password you typed.'}</small></div>`}</div>`;
     $$('.copy2').forEach((b) => b.addEventListener('click', () => navigator.clipboard.writeText(b.dataset.u).then(() => toast('📋 Copied'))));
     showStep(4); load();
   });

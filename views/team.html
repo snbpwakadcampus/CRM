@@ -79,7 +79,7 @@
           <label>Email<input name="email" type="email" maxlength="120" placeholder="optional"></label>
           <label>City / District *<input name="city" list="cityList" maxlength="60" placeholder="e.g. Pune"></label>
         </div>
-        <datalist id="cityList"></datalist>
+        <datalist id="cityList"></datalist><datalist id="srcList"></datalist>
         <div class="tf-row three">
           <label>Level *<select name="level"><option>UG</option><option>PG</option></select></label>
           <label>Programme *<select name="programme"></select></label>
@@ -89,6 +89,12 @@
           <label>Source of data <small class="muted">(optional)</small><input name="data_source" maxlength="80" list="srcList" placeholder="e.g. School fair – Modern College"></label>
           <label>Location <small class="muted">(optional)</small><input name="data_location" maxlength="80" placeholder="e.g. Shivajinagar, Pune"></label>
         </div>
+        <details class="ld-more"><summary>More details <small class="muted">(optional — alternate number, parent, address, school, marks)</small></summary>
+          <div class="tf-row"><label>Alternate mobile<input name="alt_mobile" inputmode="numeric" maxlength="13"></label><label>Parent / guardian name<input name="guardian_name" maxlength="80"></label></div>
+          <div class="tf-row"><label>Parent mobile<input name="guardian_mobile" inputmode="numeric" maxlength="13"></label><label>PIN code<input name="pincode" inputmode="numeric" maxlength="6"></label></div>
+          <label>Address<textarea name="address" rows="2" maxlength="300"></textarea></label>
+          <div class="tf-row"><label>School / college<input name="school" maxlength="120"></label><label>Marks<input name="marks" maxlength="20" placeholder="e.g. 78% or 8.2 CGPA"></label></div>
+        </details>
         <div class="tf-row">
           <label>Status<select name="status"></select></label>
           <label>Notes<input name="notes" maxlength="500" placeholder="e.g. Met at school fair"></label>
@@ -100,24 +106,8 @@
     </article>
 
     <article class="card">
-      <header class="ch"><div><b>📤 Bulk upload</b><small>Excel (.xlsx) or CSV, up to 1000 students per file.</small></div>
-        <a class="mini" href="/api/team/template.xlsx" id="tplBtn">⬇ Template</a></header>
-      <div class="src-row">
-        <label>🏷 Source of this data <small class="muted">(optional)</small><input id="upSource" maxlength="80" list="srcList" placeholder="e.g. Seminar – Fergusson College"></label>
-        <label>📍 Location <small class="muted">(optional)</small><input id="upLocation" maxlength="80" placeholder="e.g. Nashik Road"></label>
-      </div>
-      <datalist id="srcList"></datalist>
-      <label class="drop" id="drop">
-        <input type="file" id="file" accept=".xlsx,.csv" hidden>
-        <span class="drop-ic">📄</span>
-        <b>Drop your Excel / CSV here</b>
-        <small>or click to choose a file</small>
-        <span class="drop-name" id="dropName"></span>
-      </label>
-      <label class="chk"><input type="checkbox" id="bulkSms"> Send confirmation SMS to every new student</label>
-      <button class="btn primary wide" id="uploadBtn" disabled>Upload students</button>
-      <div class="result" id="result" hidden></div>
-      <p class="cc-hint">Columns: Student Name, Mobile, Email, City, Level, Programme, Branch, Status, Notes. Source and location are saved on every student in the file, so the admin can filter by them (a "Source" / "Location" column in the file overrides them). Students already in the database (same mobile number or email) are skipped and listed with who has them.</p>
+      <header class="ch"><div><b>📤 Bulk upload</b><small>Excel (.xlsx), CSV or PDF, up to 1000 students. You see every row before anything is saved.</small></div></header>
+      <div id="bulkMount"></div>
     </article>
   </div>
 
@@ -168,6 +158,7 @@
 <div class="toast" id="toast"></div>
 <script src="/guard.js"></script>
 <script src="/panel.js"></script>
+<script src="/leads.js"></script>
 <script src="/help.js"></script>
 <script src="/team/team.js"></script>
 <script src="/cancel-tab.js"></script>

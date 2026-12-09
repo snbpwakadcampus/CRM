@@ -41,6 +41,23 @@
   const programmesOf = (lv) => (lv ? LEVELS[lv] : [...LEVELS.UG, ...LEVELS.PG]).map((p) => p.name);
   const branchesAll = () => { const p = [...LEVELS.UG, ...LEVELS.PG].find((x) => x.branches); return p ? p.branches : []; };
 
+  // 📱 phones: the filter bar folds behind one button
+  (() => {
+    const bar = document.querySelector('.cmdbar'); if (!bar) return;
+    bar.insertAdjacentHTML('afterbegin', '<button class="cmd-toggle" type="button" aria-expanded="false">🔍 Filters <span id="cmdCount"></span></button>');
+    const t = bar.querySelector('.cmd-toggle');
+    t.addEventListener('click', () => { const o = bar.classList.toggle('open'); t.setAttribute('aria-expanded', o); });
+    const count = () => { const n = [...bar.querySelectorAll('select')].filter((s) => s.value).length + (bar.querySelector('input[type=search]') && bar.querySelector('input[type=search]').value ? 1 : 0);
+      document.getElementById('cmdCount').textContent = n ? `${n} active` : 'tap to filter'; };
+    bar.addEventListener('change', count); bar.addEventListener('input', count); setTimeout(count, 1500);
+  })();
+  // ➕ add / upload students (shared with counsellors: /leads.js)
+  async function openLeads(tab) {
+    const u = await api('/api/admin/users').catch(() => ({ users: [] }));
+    window.LeadImport.open({ tab, counsellors: (u.users || []).filter((x) => x.active && x.kind !== 'caller' && x.kind !== 'ai'), onDone: () => load() });
+  }
+  document.getElementById('ldUpBtn').addEventListener('click', () => openLeads('file'));
+  document.getElementById('ldOneBtn').addEventListener('click', () => openLeads('one'));
   async function load() {
     const qs = params();
     const [j, everything] = await Promise.all([api('/api/admin/enquiries?' + qs), api('/api/admin/enquiries')]);
@@ -669,12 +686,12 @@
     ps.innerHTML = '<option value="">— Admin\'s calling team —</option>' + us.filter((u) => u.kind === 'counsellor' && u.active).map((u) => `<option value="${u.id}">👤 ${esc(u.name)}'s team</option>`).join(''); ps.value = curP;
     const card = (u, child) => `<div class="mem ${u.active ? '' : 'off'} ${child ? 'child' : ''}" data-id="${u.id}">
       <div class="mem-av">${esc(initials(u.name))}</div>
-      <div class="mem-n"><b>${esc(u.name)}</b> <span class="kind ${u.kind}">${u.kind === 'caller' ? '📞 Calling team' : '👤 Counsellor'}</span>${u.parent_id && !child ? ` <span class="kind parent">↳ ${esc((us.find((x) => x.id === u.parent_id) || {}).name || '')}'s team</span>` : ''}<small>@${esc(u.username)}${u.mobile ? ' · ' + esc(u.mobile) : ''} · ${u.active ? ago(u.last_login) : 'disabled'}</small></div>
+      <div class="mem-n"><b>${esc(u.name)}</b> <span class="kind ${u.kind}">${u.kind === 'caller' ? '📞 Calling team' : '👤 Counsellor'}</span>${u.parent_id && !child ? ` <span class="kind parent">↳ ${esc((us.find((x) => x.id === u.parent_id) || {}).name || '')}'s team</span>` : ''}<small>@${esc(u.username)}${u.mobile ? ' · ' + esc(u.mobile) : ''}${u.email ? ' · ✉️ ' + esc(u.email) : ' · <i class="noem">no email</i>'} · ${u.active ? ago(u.last_login) : 'disabled'}</small></div>
       ${u.kind === 'caller' ? `<div class="mem-s"><b>${u.calling}</b><small>assigned</small></div><div class="mem-s"><b>${u.called}</b><small>called</small></div>
       <div class="mem-s ${u.untouched ? 'warn' : ''}"><b>${u.untouched}</b><small>untouched</small></div><div class="mem-s ${u.overdue ? 'warn' : ''}"><b>${u.overdue}</b><small>overdue</small></div>`
       : `<div class="mem-s"><b>${u.pushed}</b><small>pushed</small></div><div class="mem-s"><b>${u.pushedWeek}</b><small>this week</small></div>
       <div class="mem-s"><b>${u.assigned}</b><small>counselling</small></div><div class="mem-s"><b>${u.admitted}</b><small>admitted</small></div>`}
-      <div class="mem-a"><button class="view">📋 Students</button>${u.kind === 'caller' ? '' : `<a class="qrb" href="/qr-poster.pdf?ref=${encodeURIComponent(u.username)}" target="_blank" rel="noopener">📱 QR</a>`}<button class="reset">🔑 Reset password</button>${u.active ? '<button class="dis">⛔ Disable</button>' : '<button class="ena">✅ Enable</button>'}</div></div>`;
+      <div class="mem-a"><button class="view">📋 Students</button>${u.kind === 'caller' ? '' : `<a class="qrb" href="/qr-poster.pdf?ref=${encodeURIComponent(u.username)}" target="_blank" rel="noopener">📱 QR</a>`}<button class="sendlogin">📧 Send login details</button><button class="setemail">✉️ ${u.email ? 'Change' : 'Add'} email</button><button class="reset">🔑 New password on screen</button>${u.active ? '<button class="dis">⛔ Disable</button>' : '<button class="ena">✅ Enable</button>'}</div></div>`;
     const heads = us.filter((u) => u.kind === 'counsellor'), orphans = us.filter((u) => u.kind === 'caller' && !heads.some((h) => h.id === u.parent_id));
     $('#members').innerHTML = us.length ? heads.map((h) => card(h) + us.filter((c) => c.kind === 'caller' && c.parent_id === h.id).map((c) => card(c, true)).join('')).join('')
       + (orphans.length ? `<p class="mem-grp">📞 Admin's calling team</p>` + orphans.map((c) => card(c)).join('') : '')
@@ -798,7 +815,17 @@
       FILTERS.forEach((k) => { $('#' + k).value = ''; }); level = ''; syncLevel(); fillProgrammes(); fillBranches();
       document.querySelector('.tab[data-tab=table]').click(); const u = TEAM.find((x) => x.id == id); $(u && isCaller(u) ? '#caller' : '#pushedBy').value = id; load(); return;
     }
+    if (e.target.classList.contains('sendlogin')) {
+      e.target.disabled = true; const j = await api(`/api/admin/users/${id}/send-login`, { method: 'POST' }); e.target.disabled = false;
+      if (j.ok) toast(`📧 New one-time password sent to ${j.to}`); else if (j.password) { const u = TEAM.find((x) => x.id == id) || {}; showPw({ username: u.username || '' }, j.password, `⚠ Email failed (${j.error}) — share this one-time password yourself`); } else toast(j.error || 'Could not send the email'); return;
+    }
+    if (e.target.classList.contains('setemail')) {
+      const u = TEAM.find((x) => x.id == id) || {}; const em = prompt(`Email address for ${u.name || 'this person'}:`, u.email || ''); if (em === null) return;
+      const j = await api(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify({ email: em.trim() }) });
+      if (j.error) return toast(j.error); toast('✉️ Email saved'); loadTeam(); return;
+    }
     if (e.target.classList.contains('reset')) {
+      if (!confirm('Show a new password on this screen? (Safer: use “📧 Send login details” — a one-time password goes to their email.)')) return;
       const j = await api(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify({ resetPassword: true }) });
       if (j.ok) showPw(j.user, j.password, `New password for ${j.user.name}`); return;
     }
@@ -811,10 +838,12 @@
     e.preventDefault();
     const f = e.target, msg = $('#userMsg'); msg.textContent = '';
     const r = await fetch('/api/admin/users', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
-      body: JSON.stringify({ kind: (f.querySelector('[name=kind]:checked') || {}).value, parent_id: f.parent_id.value || null, name: f.elements['name'].value, username: f.username.value, mobile: f.mobile.value, password: f.password.value }) });
+      body: JSON.stringify({ kind: (f.querySelector('[name=kind]:checked') || {}).value, parent_id: f.parent_id.value || null, name: f.elements['name'].value, username: f.username.value, mobile: f.mobile.value, email: f.email.value, password: f.password.value }) });
     const j = await r.json();
     if (!r.ok) { msg.textContent = j.error || 'Could not create the account.'; return; }
-    showPw(j.user, j.password, `✅ Account created for ${j.user.name}`);
+    if (j.emailed) { const box = $('#pwBox'); box.hidden = false; box.innerHTML = `<b>✅ Account created for ${esc(j.user.name)}</b><span>📧 Login details sent to <code>${esc(j.user.email)}</code></span><small>A one-time password was emailed (valid 72 hours). They set their own password at first sign-in.</small>`; }
+    else if (j.password) showPw(j.user, j.password, `✅ Account created for ${j.user.name} — email could not be sent (${j.emailError || ''}), share these details yourself`);
+    else { const box = $('#pwBox'); box.hidden = false; box.innerHTML = `<b>✅ Account created for ${esc(j.user.name)}</b><small>⚠ The email could not be sent (${esc(j.emailError || '')}). Share the username and the password you typed.</small>`; }
     f.reset(); $('#parentWrap').hidden = true; loadTeam(); load();
   });
   $('#userForm').username.addEventListener('input', (e) => { e.target.value = e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, ''); });

@@ -32,46 +32,22 @@
     const msg = $('#addMsg'); msg.className = 'aerr'; msg.textContent = '';
     const body = { student_name: F.student_name.value, mobile: F.mobile.value, email: F.email.value, city: F.city.value, level: F.level.value,
       programme: F.programme.value, branch: F.branch.disabled ? '' : F.branch.value, status: F.status.value, notes: F.notes.value, sendSms: F.sendSms.checked,
-      data_source: F.data_source.value, data_location: F.data_location.value };
+      data_source: F.data_source.value, data_location: F.data_location.value,
+      alt_mobile: F.alt_mobile.value, guardian_name: F.guardian_name.value, guardian_mobile: F.guardian_mobile.value, address: F.address.value, pincode: F.pincode.value, school: F.school.value, marks: F.marks.value };
     const btn = $('#addBtn'); btn.disabled = true; btn.textContent = 'Adding…';
     try {
       const j = await api('/api/team/enquiries', { method: 'POST', body: JSON.stringify(body) });
-      if (!j.ok) { msg.textContent = j.fields ? Object.values(j.fields).join(' ') : j.error; return; }
+      if (!j.ok) { msg.textContent = j.fields ? Object.values(j.fields).join(' ') : j.error; if (j.fields && Object.keys(j.fields).some((k) => /alt|guardian|address|pincode|school|marks/.test(k))) F.querySelector('.ld-more').open = true; return; }
       msg.className = 'okmsg'; msg.textContent = `✓ Added ${j.row.student_name} as ${j.row.ref_no}${body.sendSms ? ' · SMS sent' : ''}`;
       toast(`Added ${j.row.ref_no}`);
-      ['student_name', 'mobile', 'email', 'city', 'notes'].forEach((k) => { F[k].value = ''; }); // source & location stay for the next student
+      ['student_name', 'mobile', 'email', 'city', 'notes', 'alt_mobile', 'guardian_name', 'guardian_mobile', 'address', 'pincode', 'school', 'marks'].forEach((k) => { F[k].value = ''; }); // source & location stay for the next student
       F.student_name.focus();
       load();
     } finally { btn.disabled = false; btn.textContent = 'Add student'; }
   });
 
-  // ---------- bulk upload ----------
-  let file = null;
-  const drop = $('#drop');
-  function pick(f) {
-    if (!f) return;
-    if (!/\.(xlsx|csv)$/i.test(f.name)) { toast('Please choose an .xlsx or .csv file'); return; }
-    file = f; $('#dropName').textContent = `${f.name} · ${(f.size / 1024).toFixed(0)} KB`; $('#uploadBtn').disabled = false; drop.classList.add('has');
-  }
-  $('#file').addEventListener('change', (e) => pick(e.target.files[0]));
-  ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-  ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-  drop.addEventListener('drop', (e) => pick(e.dataTransfer.files[0]));
-  $('#uploadBtn').addEventListener('click', async () => {
-    if (!file) return;
-    const btn = $('#uploadBtn'); btn.disabled = true; btn.textContent = 'Uploading…';
-    try {
-      const j = await api(`/api/team/import?name=${encodeURIComponent(file.name)}&sms=${$('#bulkSms').checked ? 1 : 0}&source=${encodeURIComponent($('#upSource').value)}&location=${encodeURIComponent($('#upLocation').value)}`, { method: 'POST', body: file, headers: { 'Content-Type': 'application/octet-stream' } });
-      const box = $('#result'); box.hidden = false;
-      if (!j.ok) { box.innerHTML = `<p class="aerr">${esc(j.error)}</p>`; return; }
-      box.innerHTML = `<div class="res-tiles"><span class="rt ok"><b>${j.added.length}</b>added</span><span class="rt dup"><b>${j.duplicates.length}</b>already in database</span><span class="rt bad"><b>${j.errors.length}</b>need fixing</span></div>`
-        + (j.errors.length ? `<details open><summary>Rows to fix</summary><ul>${j.errors.slice(0, 50).map((x) => `<li>Row ${x.line}${x.name ? ` (${esc(x.name)})` : ''}: ${esc(x.problems.join(' '))}</li>`).join('')}</ul></details>` : '')
-        + (j.duplicates.length ? `<details open><summary>Skipped duplicates (${j.duplicates.length})</summary><ul>${j.duplicates.slice(0, 100).map((x) => `<li>Row ${x.line} ${esc(x.name)} → ${esc(x.owner || 'already ' + x.ref)}</li>`).join('')}</ul></details>` : '');
-      toast(`${j.added.length} students added`);
-      file = null; $('#file').value = ''; $('#dropName').textContent = ''; drop.classList.remove('has');
-      load();
-    } finally { btn.textContent = 'Upload students'; btn.disabled = !file; }
-  });
+  // ---------- bulk upload (Excel / CSV / PDF with a preview — /leads.js) ----------
+  if ($('#bulkMount') && window.LeadImport) window.LeadImport.mount($('#bulkMount'), { onDone: () => load() });
 
   // ---------- calling team ----------
   const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -273,6 +249,7 @@
       return loadCalls();
     }
     if (!j.studentMsgs) { // admin has switched student messages off
+      window.__noStudentMsgs = true; document.querySelectorAll('#bulkMount [name=sms]').forEach((c) => { c.checked = false; c.closest('label').hidden = true; });
       [F.sendSms, $('#bulkSms')].forEach((c) => { if (c) { c.checked = false; const l = c.closest('label'); if (l) l.hidden = true; } });
     }
     $('#meChip').textContent = `👤 ${ME.name} · @${ME.username}`;

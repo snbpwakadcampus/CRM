@@ -17,6 +17,7 @@
     <button class="tab" data-tab="admissions" role="tab" aria-selected="false">🎓 Admissions <span class="tab-count alert" id="verifyCount" hidden>0</span></button>
     <button class="tab" data-tab="cancel" role="tab" aria-selected="false">↩️ Cancellations <span class="tab-count alert" id="cxCount" hidden>0</span></button>
     <button class="tab" data-tab="team" role="tab" aria-selected="false">👥 Team &amp; AI</button>
+    <button class="tab" data-tab="setup" role="tab" aria-selected="false">🧩 Form &amp; emails</button>
     <!--DEB--><button class="tab" data-tab="deb" role="tab" aria-selected="false">🎓 DEB <span class="tab-count" id="debCount" hidden>0</span></button><!--/DEB-->
     <button class="tab" data-tab="security" role="tab" aria-selected="false">🛡️ Security <span class="tab-count alert" id="alertCount" hidden>0</span></button>
   </nav>
@@ -111,6 +112,8 @@
 
   <!-- ===================== TABLE ===================== -->
   <section id="tab-table" class="tabpane" hidden>
+    <div class="ld-bar"><div><b>📋 Students &amp; leads</b><small>Add students one by one, or upload an Excel / CSV / PDF list. Repeat entries are blocked automatically.</small></div>
+      <div class="ld-bar-b"><button class="btn ghost" id="ldOneBtn" type="button">➕ Add one student</button><button class="btn primary" id="ldUpBtn" type="button">📤 Upload leads</button></div></div>
     <section class="assign-card" id="assignCard">
       <div class="as-h"><b>📞 Calling assignment</b><small>Give students to the calling team. This is separate from the counsellor who pushed the data.</small></div>
       <div class="as-grid">
@@ -178,13 +181,14 @@
           <label id="parentWrap" hidden>Reports to (counsellor's team)<select name="parent_id"><option value="">— Admin's calling team —</option></select></label>
           <label>Full name *<input name="name" maxlength="60" placeholder="e.g. Yash InfoTech"></label>
           <label>Username *<input name="username" maxlength="30" placeholder="e.g. priya"></label>
+          <label>Email *<input name="email" type="email" maxlength="120" placeholder="their login details are emailed here"></label>
           <label>WhatsApp mobile *<input name="mobile" inputmode="numeric" maxlength="10" placeholder="students reply to this number"></label>
-          <label>Password<input name="password" type="text" maxlength="60" placeholder="leave empty to auto-generate"></label>
+          <label>Password (optional)<input name="password" type="text" maxlength="60" placeholder="leave empty — a one-time password is emailed"></label>
           <button class="btn primary wide" type="submit">Create account</button>
           <p class="aerr" id="userMsg" role="alert"></p>
         </form>
         <div class="pw-box" id="pwBox" hidden></div>
-        <p class="cc-hint">Share the username, password and the login link <b>/admin/login</b> with the person. They can change nothing outside their own students.</p>
+        <p class="cc-hint">📧 The new team member gets an email with their username, the login link and a <b>one-time password</b> (valid 72 hours). At their first sign-in they must set their own password. Use <b>📧 Send login details</b> on their card to send a fresh one. They can only see their own students.</p>
       </article>
       <article class="card">
         <header class="ch"><div><b>👥 Team</b><small id="teamSum"></small></div><div class="ch-actions"><button class="btn ghost" id="digestNow" type="button">📧 Send today's summary email</button></div></header>
@@ -242,6 +246,8 @@
   </div>
 
   <section id="tab-cancel" class="tabpane" hidden><div id="cxRoot"></div></section>
+
+  <section id="tab-setup" class="tabpane" hidden><div id="fbRoot"></div></section>
 
   <section id="tab-admissions" class="tabpane" hidden>
     <div class="kpis adm-kpis" id="admKpis"></div>
@@ -381,11 +387,13 @@
 <!--DEB--><div class="modal" id="debModal" hidden><div class="modal-box wide"><header class="modal-h"><b id="debMTitle"></b><button class="icon" data-close type="button" aria-label="Close">✕</button></header><div class="modal-b" id="debMBody"></div></div></div><!--/DEB-->
 <script src="/guard.js"></script>
 <script src="/panel.js"></script>
+<script src="/leads.js"></script>
 <script src="/help.js"></script>
 <script src="/admin/admin.js"></script>
 <script src="/api-keys.js"></script>
 <!--DEB--><script src="/deb-tab.js"></script><!--/DEB-->
 <script src="/cancel-tab.js"></script>
+<script src="/formbuilder.js"></script>
 <footer class="yi-foot" role="contentinfo">Admission CRM · Powered by <b>Yash&nbsp;InfoTech Pvt. Ltd.</b>, Pune</footer>
 <script src="/protect.js"></script>
 </body>
