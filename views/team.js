@@ -259,7 +259,7 @@
     F.status.innerHTML = STATUSES.map((s) => `<option>${esc(s)}</option>`).join('');
     $('#fStatus').insertAdjacentHTML('beforeend', STATUSES.map((s) => `<option>${esc(s)}</option>`).join(''));
     // personal QR
-    const link = `${location.origin}/?src=qr&ref=${encodeURIComponent(ME.username)}`;
+    const link = `${location.origin}${window.__b || ''}/?src=qr&ref=${encodeURIComponent(ME.username)}`;
     $('#myQr').src = '/qr.svg?ref=' + encodeURIComponent(ME.username);
     $('#myPoster').href = (window.__b || '') + '/qr-poster.pdf?ref=' + encodeURIComponent(ME.username);
     $('#myLink').textContent = link;
