@@ -600,9 +600,11 @@ app.post('/api/security/event', eventLimiter, requireXhr, async (req, res) => {
 });
 
 app.get('/admin', requireAdmin, (_req, res) => sendView(res, 'admin.html'));
-app.get('/admin/admin.js', requireAdmin, (_req, res) => res.sendFile(path.join(__dirname, 'views', 'admin.js')));
+// dashboard scripts: a college sees its own name in messages (Yash InfoTech → the college), never another college's
+const sendBrandedJs = (res, file) => { const src = fs.readFileSync(path.join(__dirname, 'views', file), 'utf8'); res.set('Cache-Control', 'no-cache').type('application/javascript').send(T() ? tenant.brand(src) : src); };
+app.get('/admin/admin.js', requireAdmin, (_req, res) => sendBrandedJs(res, 'admin.js'));
 app.get('/team', requireSub, (_req, res) => sendView(res, 'team.html'));
-app.get('/team/team.js', requireSub, (_req, res) => res.sendFile(path.join(__dirname, 'views', 'team.js')));
+app.get('/team/team.js', requireSub, (_req, res) => sendBrandedJs(res, 'team.js'));
 
 // ---------- sub-admin (team) API ----------
 const teamRow = (row, me) => !!row && (me.kind === 'caller' ? row.caller_id === me.id : (row.created_by_id === me.id || row.counsellor_id === me.id || (!!row.caller_id && (me.team || []).includes(row.caller_id))));
