@@ -133,51 +133,98 @@ const DOCS = [
   ['entrance', 'Entrance exam scorecard', false], ['leaving', 'School / college leaving certificate', false], ['other', 'Any other document', false],
 ].map(([k, label, req]) => ({ k, label, req }));
 
-const ALL = SECTIONS.flatMap((s) => s.fields.filter((x) => x.k));
-const shown = (fld, d) => {
-  if (!fld.show) return true;
-  const [k, op, v] = fld.show, cur = d[k] || '';
-  return op === '=' ? cur === v : cur !== v && cur !== '';
-};
-const reqd = (fld, d) => (fld.req || (fld.reqIf && (d[fld.reqIf[0]] || '') === fld.reqIf[2])) && shown(fld, d);
+// One form definition → check() + rows(). make() builds them for the standard form or a college's own form.
+function make(SECTIONS, DOCS, opts = {}) {
+  const ALL = SECTIONS.flatMap((s) => s.fields.filter((x) => x.k));
+  const shown = (fld, d) => {
+    if (!fld.show) return true;
+    const [k, op, v] = fld.show, cur = d[k] || '';
+    return op === '=' ? cur === v : cur !== v && cur !== '';
+  };
+  const reqd = (fld, d) => (fld.req || (fld.reqIf && (d[fld.reqIf[0]] || '') === fld.reqIf[2])) && shown(fld, d);
 
-// Clean + check submitted data. Returns { data, errors } (errors keyed by field).
-function check(input, { final = false, levels, isValid } = {}) {
-  const d = {}, errors = {};
-  for (const fld of ALL) {
-    let v = input[fld.k];
-    if (fld.type === 'check') v = v === true || v === 'true' || v === 'on';
-    else v = String(v ?? '').replace(/[\u0000-\u001F<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, fld.max || 120);
-    if (fld.type === 'tel' && v) v = v.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').slice(-10);
-    if (fld.type === 'aadhaar' && v) v = v.replace(/\D/g, '');
-    if (fld.type === 'pin' && v) v = v.replace(/\D/g, '');
-    if (fld.options && v && !fld.options.includes(v)) v = '';
-    d[fld.k] = v;
+  // Clean + check submitted data. Returns { data, errors } (errors keyed by field).
+  function check(input, { final = false, levels, isValid } = {}) {
+    const d = {}, errors = {};
+    for (const fld of ALL) {
+      let v = input[fld.k];
+      if (fld.type === 'check') v = v === true || v === 'true' || v === 'on';
+      else v = String(v ?? '').replace(/[\u0000-\u001F<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, fld.max || 120);
+      if (fld.type === 'tel' && v) v = v.replace(/\D/g, '').replace(/^91(?=\d{10}$)/, '').slice(-10);
+      if (fld.type === 'aadhaar' && v) v = v.replace(/\D/g, '');
+      if (fld.type === 'pin' && v) v = v.replace(/\D/g, '');
+      if (fld.options && v && !fld.options.includes(v)) v = '';
+      d[fld.k] = v;
+    }
+    if (!final) return { data: d, errors };
+    for (const fld of ALL) {
+      const v = d[fld.k];
+      if (reqd(fld, d) && (fld.type === 'check' ? !v : !v)) { errors[fld.k] = 'Required'; continue; }
+      if (!v || !shown(fld, d)) continue;
+      if (fld.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) errors[fld.k] = 'Enter a valid email';
+      if (fld.type === 'tel' && !/^[6-9]\d{9}$/.test(v)) errors[fld.k] = 'Enter a 10-digit mobile number';
+      if (fld.type === 'pin' && !/^\d{6}$/.test(v)) errors[fld.k] = 'Enter the 6-digit pincode';
+      if (fld.type === 'aadhaar' && !/^\d{12}$/.test(v)) errors[fld.k] = 'Aadhaar has 12 digits';
+      if (fld.type === 'marks' && !/^\d{1,3}(\.\d{1,2})?$/.test(v)) errors[fld.k] = 'Enter a number, e.g. 78.5';
+      if (fld.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) errors[fld.k] = 'Choose a date';
+    }
+    if (d.dob && /^\d{4}/.test(d.dob)) { const y = +d.dob.slice(0, 4), now = new Date().getFullYear(); if (y > now - 14 || y < now - 70) errors.dob = 'Please check the date of birth'; }
+    if (isValid && !isValid(d.level, d.programme, d.branch || '')) errors.programme = 'Please choose the programme (and branch for B.Tech / M.Tech)';
+    return { data: d, errors };
   }
-  if (!final) return { data: d, errors };
-  for (const fld of ALL) {
-    const v = d[fld.k];
-    if (reqd(fld, d) && (fld.type === 'check' ? !v : !v)) { errors[fld.k] = 'Required'; continue; }
-    if (!v || !shown(fld, d)) continue;
-    if (fld.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) errors[fld.k] = 'Enter a valid email';
-    if (fld.type === 'tel' && !/^[6-9]\d{9}$/.test(v)) errors[fld.k] = 'Enter a 10-digit mobile number';
-    if (fld.type === 'pin' && !/^\d{6}$/.test(v)) errors[fld.k] = 'Enter the 6-digit pincode';
-    if (fld.type === 'aadhaar' && !/^\d{12}$/.test(v)) errors[fld.k] = 'Aadhaar has 12 digits';
-    if (fld.type === 'marks' && !/^\d{1,3}(\.\d{1,2})?$/.test(v)) errors[fld.k] = 'Enter a number, e.g. 78.5';
-    if (fld.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(v)) errors[fld.k] = 'Choose a date';
+
+  // Label/value rows for the admin view and the PDF
+  function rows(d) {
+    return SECTIONS.filter((s) => !s.docs).map((s) => { let head = '';
+      const labelled = s.fields.map((x) => { if (x.type === 'h') head = x.label.replace(/ \(.*\)$/, '').replace('Address for correspondence', 'Correspondence'); return { ...x, label: head && ['academics', 'address'].includes(s.id) && x.k ? `${head} · ${x.label}` : x.label }; });
+      return { title: s.title, items: labelled.filter((x) => x.k && shown(x, d) && d[x.k] !== '' && d[x.k] !== undefined && d[x.k] !== false)
+      .map((x) => [x.type === 'check' ? 'Declaration' : x.label, x.type === 'check' ? 'I agree' : x.type === 'aadhaar' ? String(d[x.k]).replace(/^(\d{4})\d{4}/, '$1XXXX') : String(d[x.k])]) }; })
+      .filter((s) => s.items.length);
   }
-  if (d.dob && /^\d{4}/.test(d.dob)) { const y = +d.dob.slice(0, 4), now = new Date().getFullYear(); if (y > now - 14 || y < now - 70) errors.dob = 'Please check the date of birth'; }
-  if (isValid && !isValid(d.level, d.programme, d.branch || '')) errors.programme = 'Please choose the programme (and branch for B.Tech / M.Tech)';
-  return { data: d, errors };
+
+  return { SECTIONS, DOCS, check: opts.custom ? (input, o) => withName(check(input, o)) : check, rows, custom: !!opts.custom };
+}
+// a college's own form may ask "Full name" only: split it into first / last name for the rest of the system
+function withName(res) {
+  const d = res.data;
+  if (d.full_name && !(d.first_name && d.last_name)) { const p = d.full_name.split(' '); d.first_name = d.first_name || p[0] || ''; d.last_name = d.last_name || p.slice(1).join(' ') || p[0] || ''; }
+  if (!d.applicant_name && (d.first_name || d.full_name)) d.applicant_name = d.full_name || `${d.first_name} ${d.last_name}`.trim();
+  return res;
+}
+const STANDARD = make(SECTIONS, DOCS);
+
+// The form in use for the current college: its own (built from its uploaded PDF / Word form) or the standard one
+const cache = new Map(); // slug → { at, form }
+async function current() {
+  const tenant = require('./tenant'), db = require('./db');
+  const key = tenant.cur().slug || '_main', c = cache.get(key);
+  if (c && Date.now() - c.at < 60000) return c.form;
+  let form = STANDARD;
+  try { const cf = await db.getSetting('custom_form', null); if (cf && cf.active && Array.isArray(cf.sections) && cf.sections.length) form = assemble(cf); } catch { /* settings not ready */ }
+  cache.set(key, { at: Date.now(), form }); return form;
+}
+const clearCache = () => cache.clear();
+// standard "Programme" step first (needed for fees), the college's own sections, then documents + declaration
+function assemble(cf) {
+  const prog = SECTIONS.find((s) => s.id === 'programme'), docsSec = SECTIONS.find((s) => s.id === 'documents'), decl = SECTIONS.find((s) => s.id === 'declaration');
+  const own = cf.sections.map((s, i) => ({ id: 'c' + (i + 1), title: s.title, icon: s.icon || '📝', fields: s.fields.map((x) => (x.type === 'h' ? { type: 'h', label: x.label } : normField(x))) }));
+  const keys = new Set(own.flatMap((s) => s.fields.map((x) => x.k)).filter(Boolean));
+  const needName = !keys.has('full_name') && !(keys.has('first_name') && keys.has('last_name'));
+  if (needName) own[0].fields.unshift(f('first_name', 'First name', 'text', { req: true, max: 40, half: true }), f('last_name', 'Last name', 'text', { req: true, max: 40, half: true }));
+  if (!keys.has('email')) own[0].fields.push(f('email', 'Email', 'email', { req: true, half: true }));
+  const docs = Array.isArray(cf.docs) && cf.docs.length ? cf.docs.map((d) => ({ k: d.k, label: d.label, req: !!d.req })) : DOCS;
+  return make([prog, ...own, docsSec, decl], docs, { custom: true });
+}
+const TYPES = ['text', 'long', 'select', 'radio', 'date', 'email', 'tel', 'number', 'pin', 'aadhaar', 'marks', 'check'];
+function normField(x) {
+  const std = SECTIONS.flatMap((s) => s.fields).find((y) => y.k && y.k === x.k);
+  if (std && !x.custom) { const { show, reqIf, third, ...rest } = std; return { ...rest, label: x.label || std.label, req: !!x.req, half: x.half !== false }; }
+  const type = TYPES.includes(x.type) ? x.type : 'text';
+  const o = { req: !!x.req, half: !['long', 'check'].includes(type) && x.half !== false, max: type === 'long' ? 600 : 150 };
+  if (type === 'select' || type === 'radio') return f(x.k, x.label, 'select', { ...o, options: (x.options || []).map(String).filter(Boolean).slice(0, 40) });
+  if (type === 'long') return f(x.k, x.label, 'text', { ...o, long: true });
+  if (type === 'number') return f(x.k, x.label, 'marks', o);
+  return f(x.k, x.label, type, o);
 }
 
-// Label/value rows for the admin view and the PDF
-function rows(d) {
-  return SECTIONS.filter((s) => !s.docs).map((s) => { let head = '';
-    const labelled = s.fields.map((x) => { if (x.type === 'h') head = x.label.replace(/ \(.*\)$/, '').replace('Address for correspondence', 'Correspondence'); return { ...x, label: head && ['academics', 'address'].includes(s.id) && x.k ? `${head} · ${x.label}` : x.label }; });
-    return { title: s.title, items: labelled.filter((x) => x.k && shown(x, d) && d[x.k] !== '' && d[x.k] !== undefined && d[x.k] !== false)
-    .map((x) => [x.type === 'check' ? 'Declaration' : x.label, x.type === 'check' ? 'I agree' : x.type === 'aadhaar' ? String(d[x.k]).replace(/^(\d{4})\d{4}/, '$1XXXX') : String(d[x.k])]) }; })
-    .filter((s) => s.items.length);
-}
-
-module.exports = { SECTIONS, DOCS, check, rows };
+module.exports = { ...STANDARD, make, current, clearCache, assemble, STANDARD, TYPES };

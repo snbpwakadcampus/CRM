@@ -7,7 +7,7 @@
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/snbpwakadcampus/CRM)
 
 ## Deploy (separate from the original Yash InfoTech deployment)
-This repository runs as its own service with its **own database**. It never touches the original `yashinfotech-crm.onrender.com` site or its data.
+This repository runs as its own service with its **own database**. It never touches the original `snbp-crm.onrender.com` site or its data.
 
 1. **Database:** create a new free PostgreSQL database (for example a new project at neon.tech) and copy its connection string.
 2. Click **Deploy to Render**, sign in with GitHub, and allow Render to read `snbpwakadcampus/CRM`.
@@ -97,6 +97,18 @@ Course names live in **`courses.js`** and city→region rules in **`regions.js`*
 - The Enquiries table shows **Pushed by** and lets you **assign or reassign the counsellor** from a dropdown. A smart insight flags enquiries with no counsellor.
 - **👥 Team performance** chart on the Insights tab: students pushed vs admitted per person. Click a person to filter.
 - Excel and PDF exports include Pushed By and Counsellor columns and summaries.
+
+## ➕ Adding students: one by one or in bulk (admin + counsellors)
+- **Admin → 📋 Enquiries → "📤 Upload leads" / "➕ Add one student"**; counsellors use **Add a student** and **Bulk upload** in their workspace.
+- **Upload Excel (.xlsx), CSV or PDF** (up to 1000 rows, 5 MB). Nothing is saved until **Import** is pressed: every row is shown first as ✅ Ready, 👯 Already exists or ⚠️ Needs fixing, with the reason.
+  - The template (`/api/leads/template.xlsx`) has: Student Name*, Mobile*, Alternate Mobile, Email, City*, Level, Programme*, Branch, Status, Parent Name, Parent Mobile, Address, PIN Code, School / College, Marks, Notes, Source, Location.
+  - A PDF works when it lists one student per line with a 10-digit mobile number (exported from Excel / Word / a browser). Scanned image PDFs can't be read — use Excel.
+  - Defaults for the whole file: source, location (used as city when missing), level / programme / branch for rows without one, and (admin) the counsellor to assign.
+- **No double entries.** A student is refused when the mobile, alternate mobile or email is already used by **any** student, or is repeated inside the same file. The message says which reference number already has it.
+## ✏️ Editing a student's details
+Open a student (📂) → **✏️ Edit details**: name, city, alternate mobile, email, parent / guardian name and mobile, address, PIN code, school / college and marks. Only the main admin can change the main mobile number. Counsellors and callers see saved numbers / email masked; they can type a new value to replace them. Every change is checked against all other students (no shared mobile or email), logged on the timeline and in the audit log. Alternate and parent numbers get their own 📞 Call / 📲 WhatsApp buttons (same calling permissions as the main number).
+## 🎙 Call recordings (optional)
+Open a student → **🎙 Call recording**: upload the file from the phone's call recorder (MP3, M4A, AAC, WAV, OGG, AMR, 3GP; max 15 MB) or record from the device microphone (call on speaker). After logging a "Connected" call the panel offers to attach the recording. Recordings are stored **encrypted** in the database, play inside the panel, and can be deleted by the person who saved them or the admin (logged). Tell the student / parent that the call is recorded. Each recording uses database space (≈1 MB per minute for MP3) — keep an eye on the database size on free plans.
 
 ## Run on your laptop
 ```bash

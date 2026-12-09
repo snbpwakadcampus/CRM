@@ -70,13 +70,15 @@ module.exports = function plus(app, C) {
   }
   app.get('/api/student/:id', requireAny, async (req, res) => {
     const row = await loadRow(req, res); if (!row) return;
-    const [calls, events, apps] = await Promise.all([db.listCalls(row.id), db.listEvents(row.id), appsFor(row.id, req, true)]);
+    const [calls, events, apps, recs] = await Promise.all([db.listCalls(row.id), db.listEvents(row.id), appsFor(row.id, req, true),
+      db.all('SELECT id, call_id, name, mime, size, duration, user_id, user_name, note, at FROM call_recordings WHERE enquiry_id = $1 ORDER BY id DESC', [row.id])]);
     let dup = null;
     const firstId = row.dup_of || row.id;
     const group = (await db.all('SELECT id, ref_no, created_by_name, counsellor_name, created_at, course, status FROM enquiries WHERE id = $1 OR dup_of = $1 ORDER BY id', [firstId]));
     if (group.length > 1) dup = { first: firstId, list: group.map((g) => ({ id: g.id, ref: g.ref_no, by: g.created_by_name || 'Website / QR', course: g.course, status: g.status, at: new Date(g.created_at).toISOString() })) };
     const fee = tuitionFee(row.level, row.programme, row.branch);
     res.json({ outcomes: C.CALL_OUTCOMES, statuses: C.STATUSES, provisionalFee: (await admSettings()).provisionalFee, row: view(req.user, row), calls, events: events.map((e) => ({ ...e, at: new Date(e.at).toISOString() })), apps, dup, fee, feeYear: feeYear(),
+      recordings: recs.map((r) => ({ ...r, mine: req.user.role === 'admin' || (r.user_id && r.user_id === req.user.id) })), canEditMobile: req.user.role === 'admin',
       canDial: await canDial(req.user, row), emailReady: !!row.email && (await studentEmailReady()), hasEmail: !!row.email, me: { role: req.user.role, name: actorName(req.user) } });
   });
   // WhatsApp (opens the sender's own WhatsApp with the text ready) — the number is released only for allowed users
@@ -97,8 +99,11 @@ module.exports = function plus(app, C) {
     const n = c && c.hour === hour ? c.n + 1 : 1; dialCount.set(key, { hour, n });
     if (n > 80 && req.user.role !== 'admin') { audit(req, 'dial_limit', `${key}: ${n} numbers in an hour`, 'high'); return res.status(429).json({ error: 'Too many numbers opened in one hour. Please wait.' }); }
     const channel = req.body.channel === 'whatsapp' ? 'whatsapp' : 'phone';
-    audit(req, channel === 'whatsapp' ? 'whatsapp_call_started' : 'phone_call_started', row.ref_no, 'info');
-    res.json({ tel: `tel:+91${row.mobile}`, wa: `https://wa.me/91${row.mobile}`, channel });
+    const which = ['alt', 'guardian'].includes(req.body.which) ? req.body.which : 'main';
+    const num = which === 'alt' ? row.alt_mobile : which === 'guardian' ? row.guardian_mobile : row.mobile;
+    if (!num) return res.status(400).json({ error: 'No number saved for this.' });
+    audit(req, channel === 'whatsapp' ? 'whatsapp_call_started' : 'phone_call_started', `${row.ref_no}${which !== 'main' ? ' (' + which + ' number)' : ''}`, 'info');
+    res.json({ tel: `tel:+91${num}`, wa: `https://wa.me/91${num}`, channel, which });
   });
   // Log the result of a call (phone / WhatsApp) from the student panel — works for admin, counsellors and callers
   app.post('/api/student/:id/call', requireAny, C.requireXhr, async (req, res) => {
@@ -129,6 +134,85 @@ module.exports = function plus(app, C) {
     const row = await loadRow(req, res); if (!row) return;
     const text = C.clean(req.body.text, 400); if (!text) return res.status(400).json({ error: 'Write a note' });
     await db.addEvent(row.id, actorName(req.user), 'note', text); res.json({ ok: true });
+  });
+
+  // ---------- edit student details (admin + the counsellor / caller who has the student) ----------
+  // Admin can change everything incl. the main mobile. Team members can correct the name, city and add / change the
+  // email, alternate number, parent details, address, PIN, school and marks. Every change is checked for duplicates and logged.
+  app.patch('/api/student/:id/profile', requireAny, C.requireXhr, async (req, res) => {
+    const row = await loadRow(req, res); if (!row) return;
+    const b = req.body || {}, isAdmin = req.user.role === 'admin', errors = {}, upd = {};
+    if (b.student_name !== undefined) { const v = C.clean(b.student_name, 80); if (!/^[A-Za-z\u0900-\u097F .'-]{2,80}$/.test(v)) errors.student_name = 'Please enter a valid full name.'; else if (v !== row.student_name) upd.student_name = v; }
+    if (b.mobile !== undefined && isAdmin) { const m = C.normMobile(b.mobile); if (!/^[6-9]\d{9}$/.test(m)) errors.mobile = 'Enter a valid 10-digit Indian mobile number.'; else if (m !== row.mobile) upd.mobile = m; }
+    if (b.email !== undefined) { const v = C.clean(b.email, 120).toLowerCase();
+      if (!isAdmin && !v) { /* masked for team: empty = unchanged */ }
+      else if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) errors.email = 'Enter a valid email address.';
+      else if (v !== (row.email || '')) upd.email = v; }
+    if (b.city !== undefined) { const v = C.clean(b.city, 60).replace(/[^A-Za-z\u0900-\u097F .'()-]/g, ''); if (v.length < 2) errors.city = 'Please enter the city or district.'; else if (v !== row.city) { upd.city = v; upd.region = C.resolveRegion(v).region; } }
+    const pin = { ...b }; if (!isAdmin) { for (const k of ['alt_mobile', 'guardian_mobile']) if (pin[k] !== undefined && /X{4}/.test(String(pin[k]))) delete pin[k]; } // masked value sent back unchanged
+    const pd = C.profileData(pin, { mobile: upd.mobile || row.mobile }); Object.assign(errors, pd.errors);
+    for (const [k, v] of Object.entries(pd.extra)) if ((v || '') !== (row[k] || '')) upd[k] = v;
+    if (upd.alt_mobile && upd.alt_mobile === (upd.mobile || row.mobile)) errors.alt_mobile = 'The alternate mobile is the same as the main mobile.';
+    if (Object.keys(errors).length) return res.status(400).json({ error: 'Please check the highlighted fields.', fields: errors });
+    if (!Object.keys(upd).length) return res.json({ ok: true, unchanged: true });
+    // never let two students share a mobile number or an email
+    if (upd.mobile || upd.alt_mobile || upd.email) {
+      const clash = await db.findContactClash({ mobile: upd.mobile, alt: upd.alt_mobile, email: upd.email }, row.id);
+      if (clash) { audit(req, 'duplicate_contact_blocked', `${row.ref_no}: ${clash.field} used by ${clash.row.ref_no}`, 'info');
+        return res.status(409).json({ error: C.clashMessage(clash) + '. It was not saved.', fields: { [clash.field]: C.clashMessage(clash) } }); }
+    }
+    await db.updateProfile(row.id, upd, actorName(req.user));
+    const LABEL = { student_name: 'name', mobile: 'mobile', email: 'email', city: 'city', alt_mobile: 'alternate mobile', guardian_name: 'parent name', guardian_mobile: 'parent mobile', address: 'address', pincode: 'PIN code', school: 'school / college', marks: 'marks' };
+    const changed = Object.keys(upd).filter((k) => LABEL[k]).map((k) => LABEL[k]);
+    await db.addEvent(row.id, actorName(req.user), 'edit', `Details updated: ${changed.join(', ')}`);
+    audit(req, 'student_details_edited', `${row.ref_no}: ${changed.join(', ')}`, upd.mobile ? 'medium' : 'info');
+    res.json({ ok: true, row: view(req.user, await db.getEnquiry(row.id)) });
+  });
+
+  // ---------- call recordings (optional; stored encrypted) ----------
+  const AUDIO = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/m4a': 'm4a', 'audio/aac': 'aac', 'audio/x-aac': 'aac', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
+    'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/webm': 'webm', 'audio/amr': 'amr', 'audio/3gpp': '3gp', 'video/3gpp': '3gp', 'audio/flac': 'flac', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+  const REC_MAX = 15 * 1024 * 1024;
+  const recLimiter = C.rateLimit({ windowMs: 10 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many uploads. Please wait a few minutes.' } });
+  app.post('/api/student/:id/recordings', requireAny, C.requireXhr, recLimiter, C.express.raw({ type: () => true, limit: '16mb' }), async (req, res) => {
+    const row = await loadRow(req, res); if (!row) return;
+    const mime = String(req.get('content-type') || '').split(';')[0].toLowerCase();
+    if (!AUDIO[mime]) return res.status(400).json({ error: 'Please choose an audio file (MP3, M4A, AAC, WAV, OGG, AMR or 3GP).' });
+    const buf = req.body; if (!Buffer.isBuffer(buf) || buf.length < 1000) return res.status(400).json({ error: 'The recording looks empty.' });
+    if (buf.length > REC_MAX) return res.status(400).json({ error: 'The recording is larger than 15 MB. Please trim it or record at a lower quality.' });
+    if (/^(3c|7b|25504446|4d5a)/i.test(buf.subarray(0, 4).toString('hex'))) return res.status(400).json({ error: 'That file is not an audio recording.' });
+    const n = Number((await db.get('SELECT COUNT(*) AS n FROM call_recordings WHERE enquiry_id = $1', [row.id])).n);
+    if (n >= 30) return res.status(400).json({ error: 'This student already has 30 recordings. Delete old ones first.' });
+    const callId = parseId(req.query.call_id) || null;
+    const name = (C.clean(req.query.name, 80).replace(/[^\w .()-]/g, '') || `call-${row.ref_no}`).replace(/\.[a-z0-9]{2,4}$/i, '') + '.' + AUDIO[mime];
+    const id = await db.insertRow('call_recordings', { enquiry_id: row.id, call_id: callId, name, mime, size: buf.length, duration: Math.max(0, Math.min(36000, parseId(req.query.duration))) || null,
+      data: sec.encrypt(buf.toString('base64')), user_id: req.user.id || null, user_name: actorName(req.user), note: C.clean(req.query.note, 200) || null, at: now() });
+    await db.addEvent(row.id, actorName(req.user), 'recording', `Call recording saved (${buf.length >= 1048576 ? (buf.length / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(buf.length / 1024)) + ' KB'})`);
+    audit(req, 'call_recording_saved', `${row.ref_no} · ${name}`, 'info');
+    res.json({ ok: true, id });
+  });
+  app.get('/api/student/:id/recordings/:rid', requireAny, async (req, res) => {
+    const row = await loadRow(req, res); if (!row) return;
+    const f = await db.get('SELECT * FROM call_recordings WHERE id = $1 AND enquiry_id = $2', [parseId(req.params.rid), row.id]);
+    if (!f) return res.status(404).end();
+    const buf = Buffer.from(sec.decrypt(f.data), 'base64');
+    res.set('Content-Type', f.mime).set('Cache-Control', 'no-store, private').set('Content-Disposition', `${req.query.dl ? 'attachment' : 'inline'}; filename="${String(f.name).replace(/"/g, '')}"`);
+    // range support so the player can seek
+    const m = /bytes=(\d*)-(\d*)/.exec(req.get('range') || '');
+    if (m) { const start = m[1] ? +m[1] : 0, end = m[2] ? Math.min(+m[2], buf.length - 1) : buf.length - 1;
+      if (start >= buf.length || start > end) return res.status(416).set('Content-Range', `bytes */${buf.length}`).end();
+      return res.status(206).set('Content-Range', `bytes ${start}-${end}/${buf.length}`).set('Accept-Ranges', 'bytes').send(buf.subarray(start, end + 1)); }
+    res.set('Accept-Ranges', 'bytes').send(buf);
+  });
+  app.delete('/api/student/:id/recordings/:rid', requireAny, C.requireXhr, async (req, res) => {
+    const row = await loadRow(req, res); if (!row) return;
+    const f = await db.get('SELECT id, user_id, name FROM call_recordings WHERE id = $1 AND enquiry_id = $2', [parseId(req.params.rid), row.id]);
+    if (!f) return res.status(404).json({ error: 'Not found' });
+    if (req.user.role !== 'admin' && f.user_id !== req.user.id) return res.status(403).json({ error: 'Only the person who saved it, or the admin, can delete a recording.' });
+    await db.run('DELETE FROM call_recordings WHERE id = $1', [f.id]);
+    await db.addEvent(row.id, actorName(req.user), 'recording', 'Call recording deleted');
+    audit(req, 'call_recording_deleted', `${row.ref_no} · ${f.name}`, 'medium');
+    res.json({ ok: true });
   });
 
   // ---------- duplicates (admin) ----------
@@ -294,7 +378,7 @@ module.exports = function plus(app, C) {
     const c = row ? await C.counsellorOf(row) : null;
     return { app: { app_no: a.app_no, status: a.status, type: a.admission_type, fee: a.fee_amount || 0, paid: a.paid_amount || 0, submitted_at: a.submitted_at },
       student: row ? { name: row.student_name, mobile: sec.maskMobile(row.mobile), ref: row.ref_no } : {}, data, files, payments: pays, pay, counsellor: c,
-      contacts: C.CONTACTS(), schema: JSON.parse(tenant.brand(JSON.stringify({ sections: FORM.SECTIONS, docs: FORM.DOCS }))), brand: { name: tenant.cur().name, short: tenant.cur().short, city: tenant.cur().city, logo: tenant.cur().slug && tenant.cur().hasLogo ? tenant.base() + '/logo' : '' }, levels: LEVELS, feeTable: FEE_TABLE, feeYear: feeYear(), year: C.ACADEMIC_YEAR() };
+      contacts: C.CONTACTS(), schema: JSON.parse(tenant.brand(JSON.stringify({ sections: (await FORM.current()).SECTIONS, docs: (await FORM.current()).DOCS }))), brand: { name: tenant.cur().name, short: tenant.cur().short, city: tenant.cur().city, logo: tenant.cur().slug && tenant.cur().hasLogo ? tenant.base() + '/logo' : '' }, levels: LEVELS, feeTable: FEE_TABLE, feeYear: feeYear(), year: C.ACADEMIC_YEAR() };
   }
   app.get('/api/apply/:token', appLimiter, async (req, res) => {
     const a = await appByToken(req.params.token); if (!a) return res.status(404).json({ error: 'This admission link is not valid. Please ask your counsellor for a new link.' });
@@ -309,7 +393,7 @@ module.exports = function plus(app, C) {
   const editable = (a) => ['Sent', 'Opened'].includes(a.status);
   app.put('/api/apply/:token/draft', appLimiter, async (req, res) => {
     const a = await appByToken(req.params.token); if (!a || !editable(a)) return res.status(400).json({ error: 'This form can no longer be edited.' });
-    const { data } = FORM.check(req.body.data || {});
+    const { data } = (await FORM.current()).check(req.body.data || {});
     const fee = await feeFor(a.admission_type, data.level, data.programme, data.branch);
     await db.updateRow('applications', a.id, { data: sec.encrypt(JSON.stringify(data)), updated_at: now(), ...(isValid(data.level, data.programme, data.branch || '') ? { fee_amount: fee, programme: courseLabel(data.programme, data.branch) } : {}) });
     res.json({ ok: true, fee });
@@ -317,7 +401,7 @@ module.exports = function plus(app, C) {
   const MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf' };
   app.post('/api/apply/:token/file', appLimiter, C.express.raw({ type: () => true, limit: '2mb' }), async (req, res) => {
     const a = await appByToken(req.params.token); if (!a || !editable(a)) return res.status(400).json({ error: 'This form can no longer be edited.' });
-    const kind = String(req.query.kind || ''), doc = FORM.DOCS.find((d) => d.k === kind);
+    const kind = String(req.query.kind || ''), doc = (await FORM.current()).DOCS.find((d) => d.k === kind);
     const mime = String(req.get('content-type') || '').split(';')[0];
     if (!doc) return res.status(400).json({ error: 'Unknown document' });
     if (!MIME[mime]) return res.status(400).json({ error: 'Please upload a JPG, PNG or PDF file.' });
@@ -342,9 +426,9 @@ module.exports = function plus(app, C) {
   }
   app.post('/api/apply/:token/submit', appLimiter, async (req, res) => {
     const a = await appByToken(req.params.token); if (!a || !editable(a)) return res.status(400).json({ error: 'This form was already submitted.' });
-    const { data, errors } = FORM.check(req.body.data || {}, { final: true, isValid });
+    const { data, errors } = (await FORM.current()).check(req.body.data || {}, { final: true, isValid });
     const files = await db.all('SELECT kind FROM app_files WHERE application_id = $1', [a.id]);
-    FORM.DOCS.filter((d) => d.req && !files.some((f) => f.kind === d.k)).forEach((d) => { errors['doc_' + d.k] = `Please upload: ${d.label}`; });
+    (await FORM.current()).DOCS.filter((d) => d.req && !files.some((f) => f.kind === d.k)).forEach((d) => { errors['doc_' + d.k] = `Please upload: ${d.label}`; });
     if (Object.keys(errors).length) return res.status(400).json({ error: 'Please complete the highlighted fields.', fields: errors });
     const yr = C.ACADEMIC_YEAR().replace('–', '-').replace(/^20(\d\d)-(\d\d)$/, '$1-$2');
     const app_no = `${tenant.code()}/${yr}/${String(a.id).padStart(5, '0')}`;
@@ -355,6 +439,7 @@ module.exports = function plus(app, C) {
       await db.updateEnquiry(row.id, { app_status: 'Form submitted', ...(['Admitted'].includes(row.status) ? {} : { status: 'Applied' }) });
       await db.addEvent(row.id, 'Student', 'form', `Submitted the ${a.admission_type.toLowerCase()} admission form · ${app_no} · ${courseLabel(data.programme, data.branch)}`);
       C.notifyAdmin(`New ${a.admission_type.toLowerCase()} admission form submitted: ${app_no} · ${courseLabel(data.programme, data.branch)} (${row.ref_no})`, `appsub:${a.id}`);
+      C.smail.application(row, { ...(await db.get('SELECT * FROM applications WHERE id = $1', [a.id])), email: data.email }, `${base(req)}/apply/${req.params.token}`);
     }
     res.json({ ok: true, ...(await publicState(await db.get('SELECT * FROM applications WHERE id = $1', [a.id]))) });
   });
@@ -430,6 +515,12 @@ module.exports = function plus(app, C) {
     await db.updateEnquiry(a.enquiry_id, { app_status: full ? 'Fees paid' : 'Part paid', status: 'Admitted', next_action_date: null });
     await db.addEvent(a.enquiry_id, by, 'payment', `${inr(amount)} received · receipt ${receipt_no} · ${a.admission_type} admission ${full ? 'confirmed' : '(part payment)'}`);
     C.notifyAdmin(`Fee received ${inr(amount)} · ${a.app_no} · ${a.admission_type} admission ${full ? 'confirmed' : 'part paid'}`, `paid:${pid}`);
+    try {
+      const row = await db.getEnquiry(a.enquiry_id), fresh = await db.get('SELECT * FROM applications WHERE id = $1', [a.id]), pay = await db.get('SELECT * FROM payments WHERE id = $1', [pid]);
+      let email; try { email = JSON.parse(sec.decrypt(fresh.data) || '{}').email; } catch { /* no data */ }
+      const origin = C.lastOrigin ? C.lastOrigin() : '';
+      C.smail.admitted(row, { ...fresh, email }, pay, origin ? `${origin}${tenant.base()}/apply/${sec.decrypt(fresh.token_enc)}` : '');
+    } catch (e) { console.error('admitted email', e.message); }
   }
 
   // ---------- admin: Admissions tab ----------
@@ -451,7 +542,7 @@ module.exports = function plus(app, C) {
     const a = await db.get('SELECT * FROM applications WHERE id = $1', [parseId(req.params.id)]); if (!a) return res.status(404).json({ error: 'Not found' });
     const data = JSON.parse(sec.decrypt(a.data) || '{}');
     audit(req, 'application_viewed', a.app_no || `#${a.id}`, 'info');
-    res.json({ rows: FORM.rows(data), files: await db.all('SELECT id, kind, name, mime, size FROM app_files WHERE application_id = $1', [a.id]),
+    res.json({ rows: (await FORM.current()).rows(data), files: await db.all('SELECT id, kind, name, mime, size FROM app_files WHERE application_id = $1', [a.id]),
       payments: await db.all('SELECT * FROM payments WHERE application_id = $1 ORDER BY id DESC', [a.id]), app: { id: a.id, app_no: a.app_no, status: a.status, type: a.admission_type, fee: a.fee_amount, paid: a.paid_amount } });
   });
   app.get('/api/admin/applications/:id/file/:fid', C.requireAdmin, async (req, res) => {
@@ -528,7 +619,7 @@ module.exports = function plus(app, C) {
     doc.fillColor('#475569').font('Helvetica').fontSize(9.5).text(`Programme: ${courseLabel(data.programme, data.branch)} (${data.level})\nEnquiry ref: ${row ? row.ref_no : '—'}   ·   Submitted: ${a.submitted_at ? fmtIST(a.submitted_at) : 'not yet'}\nFee: ${rs(a.fee_amount)}   ·   Paid: ${rs(a.paid_amount)}   ·   Status: ${a.status}`, L, y + 18, { width: R - L - 110 });
     if (photo && /image/.test(photo.mime)) { try { doc.image(Buffer.from(sec.decrypt(photo.data), 'base64'), R - 90, y - 4, { fit: [90, 110] }); } catch {} }
     y = 210;
-    for (const s of FORM.rows(data)) {
+    for (const s of (await FORM.current()).rows(data)) {
       if (y > doc.page.height - 120) { doc.addPage(); y = 50; }
       doc.rect(L, y, R - L, 18).fill('#FFF4E6'); doc.fillColor('#9A3412').font('Helvetica-Bold').fontSize(10).text(s.title.toUpperCase(), L + 6, y + 5); y += 22;
       for (let i = 0; i < s.items.length; i += 2) {
@@ -544,7 +635,7 @@ module.exports = function plus(app, C) {
     const files = await db.all('SELECT kind, name, size FROM app_files WHERE application_id = $1', [a.id]);
     if (y > doc.page.height - 140) { doc.addPage(); y = 50; }
     doc.rect(L, y, R - L, 18).fill('#FFF4E6'); doc.fillColor('#9A3412').font('Helvetica-Bold').fontSize(10).text('DOCUMENTS UPLOADED', L + 6, y + 5); y += 24;
-    doc.fillColor('#0F172A').font('Helvetica').fontSize(9).text(FORM.DOCS.map((d) => `${files.some((f) => f.kind === d.k) ? '[x]' : '[  ]'} ${d.label}`).join('     '), L + 6, y, { width: R - L - 12 });
+    doc.fillColor('#0F172A').font('Helvetica').fontSize(9).text((await FORM.current()).DOCS.map((d) => `${files.some((f) => f.kind === d.k) ? '[x]' : '[  ]'} ${d.label}`).join('     '), L + 6, y, { width: R - L - 12 });
     const sig = await db.get("SELECT * FROM app_files WHERE application_id = $1 AND kind = 'signature'", [a.id]);
     y = doc.y + 30; if (y > doc.page.height - 110) { doc.addPage(); y = 60; }
     if (sig && /image/.test(sig.mime)) { try { doc.image(Buffer.from(sec.decrypt(sig.data), 'base64'), R - 160, y, { fit: [150, 45] }); } catch {} }

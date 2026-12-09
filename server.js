@@ -81,7 +81,16 @@ const ALERT_EMAIL_TO = () => (T() ? T().admin.email || '' : DEF_ALERT_EMAIL_TO);
 const ACADEMIC_YEAR = () => (T() && T().academicYear) || DEF_ACADEMIC_YEAR;
 const CONTACTS = () => (T() ? T().contacts || [] : DEF_CONTACTS);
 const PUBLIC_URL = () => (DEF_PUBLIC_URL ? DEF_PUBLIC_URL + tenant.base() : '');
-const siteUrl = (req) => (PUBLIC_URL() || `${req.protocol}://${req.get('host')}${tenant.base()}`);
+// Links in emails (password resets, receipts) must never trust the browser's Host header ("reset-link poisoning").
+// Only the real site address is used: PUBLIC_URL, Render's own hostname, ALLOWED_HOSTS, or localhost while developing.
+const TRUSTED_HOSTS = new Set([DEF_PUBLIC_URL && (() => { try { return new URL(DEF_PUBLIC_URL).host; } catch { return ''; } })(), process.env.RENDER_EXTERNAL_HOSTNAME,
+  ...String(process.env.ALLOWED_HOSTS || '').split(',').map((h) => h.trim())].filter(Boolean));
+const trustedOrigin = (req) => {
+  const h = req && req.get('host');
+  if (h && (TRUSTED_HOSTS.has(h) || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(h) || !TRUSTED_HOSTS.size)) return `${req.protocol}://${h}`;
+  const first = [...TRUSTED_HOSTS][0]; return first ? `https://${first}` : '';
+};
+const siteUrl = (req) => (PUBLIC_URL() || `${trustedOrigin(req)}${tenant.base()}`);
 let mailer = null;
 // Email alerts: the alert mailbox can send to itself. SMTP_USER defaults to ALERT_EMAIL_TO(); SMTP_PASS is that mailbox's App Password.
 const SMTP_USER = process.env.SMTP_USER || DEF_ALERT_EMAIL_TO;
@@ -98,7 +107,7 @@ if (MAIL_WEBHOOK_URL) {
       nonce = crypto.randomBytes(18).toString('base64url');
       mailNonces.set(nonce, { to: String(m.to).toLowerCase(), exp: Date.now() + 2 * 60 * 1000 });
     }
-    const r = await fetch(MAIL_WEBHOOK_URL, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    const r = await fetch(m.via || MAIL_WEBHOOK_URL, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({ secret: process.env.MAIL_WEBHOOK_SECRET || '', nonce, to: m.to, subject: tenant.brand(m.subject || ''), text: tenant.brand(m.text || ''), html: m.html && tenant.brand(m.html), name: m.name && tenant.brand(m.name), replyTo: m.replyTo }) });
     const body = await r.text();
     if (!r.ok || !/^ok/.test(body.trim())) throw new Error(`mail relay replied ${r.status}: ${body.replace(/<[^>]+>/g, ' ').trim().slice(0, 100)}`);
@@ -131,13 +140,12 @@ app.use(helmet({
 app.use(require('compression')());
 // Colleges platform: /c/<code>/… runs the same CRM for another college with its own database (see colleges.js)
 const CC = { express, requireXhr };
-CC.mail = (m) => { if (!mailer) return Promise.reject(new Error('Email is not set up on this server')); return mailer.sendMail(m); };
 const collegesApi = require('./colleges')(app, CC);
 const jsonSmall = express.json({ limit: '20kb' });
-app.use((req, res, next) => (req.path === '/api/v1/enquiries' ? next() : jsonSmall(req, res, next))); // the API route parses larger batches itself
+app.use((req, res, next) => (req.path === '/api/v1/enquiries' || req.path === '/api/leads/import' ? next() : jsonSmall(req, res, next))); // the API route parses larger batches itself
 // Never let browsers or proxies cache private pages, data or exports
 require('./shield').install(app, express);
-app.use(['/admin', '/team', '/api/admin', '/api/team', '/api/security'], (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); res.set('Pragma', 'no-cache'); next(); });
+app.use(['/admin', '/team', '/api/admin', '/api/team', '/api/security', '/api/leads', '/api/student'], (_req, res, next) => { res.set('Cache-Control', 'no-store, private'); res.set('Pragma', 'no-cache'); next(); });
 if (IS_PROD) app.use((req, res, next) => (req.secure || req.get('x-forwarded-proto') === 'https' || req.path === '/healthz' ? next() : res.redirect(301, `https://${req.get('host')}${req.originalUrl}`)));
 
 // ---------- signed session cookie (stateless, HttpOnly) ----------
@@ -202,6 +210,9 @@ const deny = (req, res, msg = 'Please log in again.') => (req.path.startsWith('/
 // Main admin only
 function requireAdmin(req, res, next) {
   const t = readToken(req);
+  if (t && (t.role || 'admin') === 'admin' && t.pv && t.pv !== passVer(ADMIN_HASH())) { // the admin password was changed → older sessions end
+    res.setHeader('Set-Cookie', `${tenant.cookieName()}=; Max-Age=0; ${cookieOpts()}`); return deny(req, res, 'Your password was changed. Please log in again.');
+  }
   if (t && (t.role || 'admin') === 'admin') { req.user = { role: 'admin', name: ADMIN_NAME(), u: ADMIN_USER() }; return next(); }
   if (t && t.role === 'sub') {
     audit(req, 'blocked_admin_access', `${req.method} ${req.originalUrl.split('?')[0]}`, 'high', { ...t, username: t.u });
@@ -337,7 +348,7 @@ app.get('/api/config', async (_req, res) => res.json({ levels: LEVELS, academicY
 app.get('/api/region', (req, res) => res.json(resolveRegion(String(req.query.city || '').slice(0, 60))));
 
 // ---------- mobile OTP ----------
-const normMobile = (m) => String(m ?? '').replace(/[\s-]/g, '').replace(/^(\+91|0091|91(?=\d{10}$)|0(?=\d{10}$))/, '');
+const normMobile = (m) => String(m ?? '').replace(/[\s().-]/g, '').replace(/^(\+91|0091|91(?=\d{10}$)|0(?=\d{10}$))/, '');
 const otpHash = (mobile, code) => crypto.createHmac('sha256', SESSION_SECRET).update(`otp:${mobile}:${code}`).digest('hex');
 const OTP_TTL = 5 * 60 * 1000, RESEND_GAP = 30 * 1000, MAX_SENDS = 5, SEND_WINDOW = 60 * 60 * 1000, MAX_TRIES = 5;
 function verifiedToken(mobile) {
@@ -461,6 +472,7 @@ app.post('/api/enquiry', submitLimiter, async (req, res) => {
     db.addEvent(row.id, attribution.created_by_name || 'Student', 'created', `Enquiry submitted (${attribution.source === 'qr-ref' ? 'counsellor QR' : attribution.source === 'qr' ? 'QR scan' : 'website'})${row.dup_of ? ' · same student already enquired before' : ''}`).catch(() => {});
     if (!row.caller_id) { const u = await autoAssign(row); if (u) { await db.assignMany([row.id], u); row = await db.getEnquiry(row.id); } }
     sendConfirmation(row).catch((e) => console.error('confirmation SMS', e.message));
+    smail.enquiry(row); // 🙏 thank-you email in the college's name (if the student gave an email)
     res.json({ ok: true, ref_no: row.ref_no, name: row.student_name, smsSent: await studentMsgs(), counsellor: await counsellorOf(row) });
   } catch (e) {
     console.error(e);
@@ -505,9 +517,9 @@ app.post('/api/admin/login', loginLimiter, requireXhr, async (req, res) => {
         if (viaSms) sent = await sms.send('otp', ADMIN_MOBILE(), { otp: code });
         else {
           const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-          sent = await mailer.sendMail({ to: ALERT_EMAIL_TO(), subject: `Yash InfoTech CRM login code: ${code}`,
-            text: `Your Yash InfoTech CRM admin login code is ${code}\n\nIt is valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.\nIf you did not try to sign in, change the admin password immediately.`,
-            html: `<div style="font-family:Arial,sans-serif;max-width:520px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>Yash InfoTech CRM - admin login code</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:20px;border-radius:0 0 10px 10px"><p style="margin:0 0 8px">Your login code is</p><p style="font-size:32px;letter-spacing:8px;font-weight:700;margin:0 0 14px;color:#0B1F4B">${code}</p><p style="color:#64748b;font-size:13px;margin:0">Valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.<br>If this was not you, change the admin password immediately.</p></div></div>` })
+          sent = await mailer.sendMail({ to: ALERT_EMAIL_TO(), subject: tenant.brand(`Yash InfoTech CRM login code: ${code}`),
+            text: tenant.brand(`Your Yash InfoTech CRM admin login code is ${code}\n\nIt is valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.\nIf you did not try to sign in, change the admin password immediately.`),
+            html: tenant.brand(`<div style="font-family:Arial,sans-serif;max-width:520px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>Yash InfoTech CRM - admin login code</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:20px;border-radius:0 0 10px 10px"><p style="margin:0 0 8px">Your login code is</p><p style="font-size:32px;letter-spacing:8px;font-weight:700;margin:0 0 14px;color:#0B1F4B">${code}</p><p style="color:#64748b;font-size:13px;margin:0">Valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.<br>If this was not you, change the admin password immediately.</p></div></div>`) })
             .then(() => ({ ok: true })).catch((e) => { console.error('login code email', e.message); return { ok: false }; });
         }
       }
@@ -515,7 +527,8 @@ app.post('/api/admin/login', loginLimiter, requireXhr, async (req, res) => {
       const maskedEmail = sec.maskEmail(ALERT_EMAIL_TO());
       return res.json({ ok: true, otp: true, challenge: id, sentTo: viaSms ? `+91 ${sec.maskMobile(ADMIN_MOBILE())} by SMS` : `${maskedEmail} by email (check Inbox / Spam)`, ...(OTP_DEMO ? { demoOtp: code } : {}) });
     }
-    setSession(res, { u: ADMIN_USER(), role: 'admin' }, req);
+    if (T()) { const fl = await AC.firstLogin(req, 0); if (fl) return fl.expired ? res.status(403).json({ error: fl.error }) : res.json({ ok: true, mustChange: true, redirect: fl.redirect }); }
+    setSession(res, { u: ADMIN_USER(), role: 'admin', pv: passVer(ADMIN_HASH()) }, req);
     audit(req, 'admin_login', 'password', 'info', { role: 'admin', u: ADMIN_USER() });
     return res.json({ ok: true, role: 'admin', redirect: tenant.base() + '/admin' });
   }
@@ -524,6 +537,7 @@ app.post('/api/admin/login', loginLimiter, requireXhr, async (req, res) => {
   if (!u || !ok || u.kind === 'ai') return failed();
   if (!Number(u.active)) { audit(req, 'disabled_account_login', uname, 'medium', { username: uname, id: u.id, role: 'sub' }); return res.status(403).json({ error: 'This account is disabled. Please contact the admin.' }); }
   fails.delete(key);
+  { const fl = await AC.firstLogin(req, u.id); if (fl) return fl.expired ? res.status(403).json({ error: fl.error }) : res.json({ ok: true, mustChange: true, redirect: fl.redirect }); }
   await db.touchLogin(u.id);
   setSession(res, { u: u.username, role: 'sub', id: u.id, n: u.name, pv: passVer(u.pass_hash) }, req);
   audit(req, 'sub_admin_login', '', 'info', { role: 'sub', id: u.id, username: u.username });
@@ -540,7 +554,8 @@ app.post('/api/admin/login/verify', loginLimiter, requireXhr, async (req, res) =
     return res.status(400).json({ error: `Incorrect code. ${5 - c.tries} attempt(s) left.` });
   }
   challenges.delete(String(req.body.challenge));
-  setSession(res, { u: ADMIN_USER(), role: 'admin' }, req);
+  if (T()) { const fl = await AC.firstLogin(req, 0); if (fl) return fl.expired ? res.status(403).json({ error: fl.error, restart: true }) : res.json({ ok: true, mustChange: true, redirect: fl.redirect }); }
+  setSession(res, { u: ADMIN_USER(), role: 'admin', pv: passVer(ADMIN_HASH()) }, req);
   audit(req, 'admin_login', 'password + mobile OTP', 'info', { role: 'admin', u: ADMIN_USER() });
   res.json({ ok: true, role: 'admin', redirect: tenant.base() + '/admin' });
 });
@@ -592,23 +607,45 @@ app.get('/team/team.js', requireSub, (_req, res) => res.sendFile(path.join(__dir
 // ---------- sub-admin (team) API ----------
 const teamRow = (row, me) => !!row && (me.kind === 'caller' ? row.caller_id === me.id : (row.created_by_id === me.id || row.counsellor_id === me.id || (!!row.caller_id && (me.team || []).includes(row.caller_id))));
 // Sub-admins never receive full contact details — only masked values.
-const masked = (r) => r && ({ ...r, mobile: sec.maskMobile(r.mobile), email: r.email ? sec.maskEmail(r.email) : '', mobile_masked: true });
+const masked = (r) => r && ({ ...r, mobile: sec.maskMobile(r.mobile), email: r.email ? sec.maskEmail(r.email) : '', alt_mobile: r.alt_mobile ? sec.maskMobile(r.alt_mobile) : '', guardian_mobile: r.guardian_mobile ? sec.maskMobile(r.guardian_mobile) : '', mobile_masked: true });
 function teamData(body) {
   const { errors, data } = validateEnquiry({ ...body, consent: true });
   const status = STATUSES.includes(body.status) ? body.status : 'New';
   return { errors, data: { ...data, status, notes: String(body.notes || '').slice(0, 500), data_source: clean(body.data_source, 80) || null, data_location: clean(body.data_location, 80) || null } };
 }
 const dupMessage = (d) => `Already registered as ${d.ref_no}${d.counsellor_name ? ' with ' + d.counsellor_name : d.created_by_name ? ' by ' + d.created_by_name : ' (website / QR)'} on ${new Date(d.created_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' })}`;
-async function pushStudent(body, me, sendSms) {
+// Extra contact details (optional on add, editable later). Returns { errors, extra }.
+function profileData(b, { mobile } = {}) {
+  const errors = {}, extra = {};
+  const has = (k) => b[k] !== undefined && b[k] !== null;
+  if (has('alt_mobile')) { const m = normMobile(b.alt_mobile); if (m && !/^[6-9]\d{9}$/.test(m)) errors.alt_mobile = 'Alternate mobile must be a valid 10-digit Indian mobile number.'; else if (m && mobile && m === mobile) errors.alt_mobile = 'The alternate mobile is the same as the main mobile.'; else extra.alt_mobile = m; }
+  if (has('guardian_name')) { const v = clean(b.guardian_name, 80); if (v && !/^[A-Za-z\u0900-\u097F .'-]{2,80}$/.test(v)) errors.guardian_name = 'Enter a valid parent / guardian name.'; else extra.guardian_name = v; }
+  if (has('guardian_mobile')) { const m = normMobile(b.guardian_mobile); if (m && !/^[6-9]\d{9}$/.test(m)) errors.guardian_mobile = 'Parent mobile must be a valid 10-digit Indian mobile number.'; else extra.guardian_mobile = m; }
+  if (has('address')) extra.address = clean(b.address, 300);
+  if (has('pincode')) { const v = String(b.pincode ?? '').replace(/\s/g, ''); if (v && !/^[1-9]\d{5}$/.test(v)) errors.pincode = 'PIN code must be 6 digits.'; else extra.pincode = v; }
+  if (has('school')) extra.school = clean(b.school, 120);
+  if (has('marks')) { const v = clean(b.marks, 20); if (v && !/^[\d.]+\s*(%|cgpa|percentile|\/\s*\d+)?$/i.test(v)) errors.marks = 'Marks: e.g. 78%, 8.2 CGPA or 92 percentile.'; else extra.marks = v; }
+  return { errors, extra };
+}
+const clashMessage = (c) => `${c.field === 'email' ? 'This email' : 'This mobile number'} is already used by ${c.row.ref_no}${c.row.counsellor_name ? ' (counsellor ' + c.row.counsellor_name + ')' : c.row.created_by_name ? ' (added by ' + c.row.created_by_name + ')' : ' (website / QR)'}`;
+// Add one student (counsellor, or admin with an optional counsellor). Repeat entries are never created:
+// the same mobile, alternate mobile or email as ANY existing student is refused.
+async function pushStudent(body, me, sendSms, opts = {}) {
   if (!clean(body.city, 60) && body.data_location) body = { ...body, city: String(body.data_location).split(',')[0] };
   const { errors, data } = teamData(body);
+  const pd = profileData(body, { mobile: data.mobile });
+  Object.assign(errors, pd.errors);
   if (Object.keys(errors).length) return { errors };
-  // Duplicate check: the same mobile number (any programme) is blocked; the same email is flagged as a possible duplicate
-  const existing = await db.findSameStudent(data.mobile, null);
-  if (existing) return { duplicate: existing };
-  const row = await db.insertEnquiry({ ...data, source: 'subadmin', created_by_id: me.id, created_by_name: me.name, counsellor_id: me.id, counsellor_name: me.name });
-  db.addEvent(row.id, me.name, 'created', `Added by ${me.name}${data.data_source ? ' · source: ' + data.data_source : ''}${data.data_location ? ' · ' + data.data_location : ''}`).catch(() => {});
+  const clash = await db.findContactClash({ mobile: data.mobile, alt: pd.extra.alt_mobile, email: data.email });
+  if (clash) return { duplicate: clash.row, clash };
+  const owner = opts.counsellor !== undefined ? opts.counsellor : me.role === 'admin' ? null : { id: me.id, name: me.name };
+  const row = await db.insertEnquiry({ ...data, source: me.role === 'admin' ? 'admin' : 'subadmin', created_by_id: me.id || null, created_by_name: me.name,
+    counsellor_id: owner ? owner.id : null, counsellor_name: owner ? owner.name : null });
+  const extra = Object.fromEntries(Object.entries(pd.extra).filter(([, v]) => v));
+  if (Object.keys(extra).length) await db.updateProfile(row.id, extra, me.name);
+  db.addEvent(row.id, me.name, 'created', `Added by ${me.name}${opts.via ? ' · ' + opts.via : ''}${data.data_source ? ' · source: ' + data.data_source : ''}${data.data_location ? ' · ' + data.data_location : ''}`).catch(() => {});
   if (sendSms) await sendConfirmation(row).catch((e) => console.error('confirmation SMS', e.message));
+  smail.enquiry(row);
   return { row };
 }
 const teamFilters = (q, me) => ({ dataSource: q.dataSource, appStatus: q.appStatus, caller: q.caller, follow: q.follow, q: q.q, level: q.level, programme: q.programme, branch: q.branch, status: q.status, from: q.from, to: q.to, sort: q.sort, dir: q.dir,
@@ -676,7 +713,7 @@ app.post('/api/team/enquiries', requireSub, requireXhr, async (req, res) => {
   try {
     const r = await pushStudent(req.body, req.user, req.body.sendSms !== false);
     if (r.errors) return res.status(400).json({ error: 'Please check the highlighted fields.', fields: r.errors });
-    if (r.duplicate) { audit(req, 'duplicate_blocked', r.duplicate.ref_no, 'info'); return res.status(409).json({ error: `Duplicate: ${dupMessage(r.duplicate)}. Please contact the admin if it should be with you.` }); }
+    if (r.duplicate) { audit(req, 'duplicate_blocked', r.duplicate.ref_no, 'info'); return res.status(409).json({ error: `Duplicate: ${r.clash ? clashMessage(r.clash) : dupMessage(r.duplicate)}. Please contact the admin if it should be with you.` }); }
     audit(req, 'student_added', r.row.ref_no, 'info');
     res.json({ ok: true, row: masked(await db.getEnquiry(r.row.id)) });
   } catch (e) { console.error(e); res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
@@ -781,6 +818,194 @@ app.get('/api/team/template.xlsx', requireSub, async (_req, res) => {
   await wb.xlsx.write(res); res.end();
 });
 
+// ---------- Leads: upload Excel / CSV / PDF with a preview, or add one by one (admin + counsellors) ----------
+// Every row is checked again on import; repeat entries (same mobile, alternate mobile or email as any student,
+// or repeated inside the same file) are never created.
+function requireAdminOrCounsellor(req, res, next) {
+  const t = readToken(req);
+  if (t && (t.role || 'admin') === 'admin') return requireAdmin(req, res, next);
+  return requireSub(req, res, () => (req.user.kind === 'caller' ? res.status(403).json({ error: 'Calling-team accounts cannot add students.' }) : next()));
+}
+const LEAD_HEAD = { ...HEAD, student_name: /^(student'?s? )?name|full ?name|candidate/, mobile: /^(mobile|phone|contact)( ?(no|number|1))?\.?$|^whats ?app|^mobile|^phone|^contact no/,
+  alt_mobile: /alternate|alt\.? ?(mobile|phone|no)|other (mobile|phone|number)|mobile ?2|phone ?2|second/, guardian_name: /parent|guardian|father|mother/, guardian_mobile: /(parent|guardian|father|mother).*(mobile|phone|contact|no)/,
+  address: /address/, pincode: /pin ?code|^pin$|postal|zip/, school: /school|college|institute|previous/, marks: /marks|percent|%|cgpa|score|percentile/ };
+function matchCourse(level, programme, branch) {
+  let note = '';
+  level = String(level || '').toUpperCase().replace(/[^UGP]/g, '');
+  const all = [...(LEVELS.UG || []).map((p) => ['UG', p]), ...(LEVELS.PG || []).map((p) => ['PG', p])];
+  const key = (x) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  let pm = all.find(([, p]) => key(p.name) === key(programme)) || (programme ? all.find(([, p]) => key(p.name).startsWith(key(programme)) && key(programme).length >= 3) : null);
+  if (pm) { programme = pm[1].name; if (!level) level = pm[0]; }
+  if (pm && (pm[1].branches || []).length && branch) {
+    const b = key(String(branch).replace(/ engineering$/i, ''));
+    const exact = pm[1].branches.find((x) => key(x) === key(branch)), loose = pm[1].branches.filter((x) => key(x).includes(b) && b.length >= 3);
+    if (exact) branch = exact; else if (loose.length === 1) branch = loose[0];
+    else note = loose.length > 1 ? `"${branch}" matches ${loose.length} ${programme} branches (${loose.join(' / ')}). Write the full branch name.` : `"${branch}" is not a ${programme} branch here.`;
+  } else if (pm && (pm[1].branches || []).length && !branch) note = `Choose the ${programme} branch.`;
+  else if (!pm && programme) note = `Programme "${programme}" is not offered here.`;
+  else if (!pm) note = 'Programme is missing.';
+  return { level, programme, branch, note };
+}
+// PDF → rows. Works with table-like PDFs (one student per line): finds the mobile, email, name and programme on each line.
+async function pdfToGrid(buf) {
+  const pdf = require('pdf-parse/lib/pdf-parse.js');
+  let text = '';
+  try { text = (await pdf(buf)).text || ''; } catch { throw new Error('That PDF could not be read. Please upload the Excel file instead, or export the PDF again from Excel / Word.'); }
+  const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  // table cells in a PDF often run together ("1Meera Joshi9811122233meera@x.comPune"), so every pattern stops at the next capital letter
+  const PH = /(?:\+?91[\s-]?|0)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)/g;
+  const EM = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[a-z0-9-]+)*?\.(?:co\.in|ac\.in|edu\.in|org\.in|gov\.in|nic\.in|com|in|org|net|edu|info|co|io|me|biz|us|uk)(?![a-z])/;
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const word = (x, flags = '') => new RegExp(`${flags ? '(?<![A-Za-z])' : ''}${reEsc(x).replace(/\\\./g, '\\.?\\s?')}(?![a-z])`, flags);
+  const progs = [...(LEVELS.UG || []), ...(LEVELS.PG || [])].map((p) => p.name).sort((a, b) => b.length - a.length);
+  const grid = [['Student Name', 'Mobile', 'Alternate Mobile', 'Email', 'City', 'Programme', 'Branch', 'Notes']];
+  for (const line of lines) {
+    const phones = [...line.matchAll(PH)].map((m) => m[1] + m[2]);
+    if (!phones.length) continue;
+    const em = line.replace(PH, ' ').match(EM), email = em ? em[0] : '';
+    const first = line.search(/(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/);
+    const name = line.slice(0, first).replace(EM, '').replace(/^\s*(?:sr\.?\s*no\.?|s\.?\s*no\.?)?\s*\d{1,4}[.)\-:]?\s*/i, '').replace(/[|,;:]+$/, '').trim();
+    let rest = line.slice(first).replace(PH, ' ').replace(email || '\u0000', ' ').replace(/[|,;]+/g, ' ').replace(/\s+/g, ' ').trim();
+    let programme = '', branch = '';
+    for (const p of progs) { const m = rest.match(word(p)) || rest.match(word(p, 'i')); if (m) { programme = p; branch = rest.slice(m.index + m[0].length).replace(/^[\s\-–:(]+|[)\s]+$/g, '').trim(); rest = rest.slice(0, m.index).trim(); break; } }
+    const cm = CITY_SUGGESTIONS.map((c) => [c, rest.match(word(c))]).find(([, m]) => m);
+    const city = cm ? cm[0] : '';
+    if (cm) rest = (rest.slice(0, cm[1].index) + ' ' + rest.slice(cm[1].index + cm[1][0].length)).trim();
+    grid.push([name, phones[0], phones[1] || '', email, city, programme, branch.slice(0, 60), rest.slice(0, 200)]);
+  }
+  return grid;
+}
+async function leadGrid(buf, name) {
+  if (/\.pdf$/i.test(name)) { if (!buf.subarray(0, 4).equals(Buffer.from('%PDF'))) throw new Error('That file is not a real PDF.'); return pdfToGrid(buf); }
+  if (/\.xlsx$/i.test(name) && buf.subarray(0, 2).toString() !== 'PK') throw new Error('That file is not a real Excel (.xlsx) file.');
+  return readSheet(buf, name);
+}
+function gridToLeads(grid, defaults = {}) {
+  const hi = grid.findIndex((r) => r.some((c) => /name|candidate/i.test(String(c))) && r.some((c) => /mobile|phone|contact|whats/i.test(String(c))));
+  if (hi < 0) return { error: 'Could not find the header row. The first row should have column names such as Student Name, Mobile, City, Programme. Download the template to see the format.' };
+  const head = grid[hi].map((h) => String(h).toLowerCase().replace(/\s+/g, ' ').trim()), used = new Set();
+  const col = {};
+  // more specific columns first, so "Parent Mobile" is not read as the student's mobile
+  for (const k of ['guardian_mobile', 'alt_mobile', 'guardian_name', 'student_name', 'mobile', 'email', 'city', 'level', 'programme', 'branch', 'status', 'notes', 'data_source', 'data_location', 'address', 'pincode', 'school', 'marks']) {
+    const i = head.findIndex((h, j) => !used.has(j) && LEAD_HEAD[k] && LEAD_HEAD[k].test(h));
+    col[k] = i; if (i >= 0) used.add(i);
+  }
+  if (col.mobile < 0) return { error: 'No Mobile column found. Please name the column "Mobile".' };
+  const body = grid.slice(hi + 1).filter((r) => r.some((c) => String(c ?? '').trim()));
+  const rows = body.map((r, i) => {
+    const g = (k) => (col[k] >= 0 ? String(r[col[k]] ?? '').trim() : '');
+    const c = matchCourse(g('level') || defaults.level, g('programme') || defaults.programme, g('branch') || (g('programme') ? '' : defaults.branch));
+    const st = STATUSES.find((x) => x.toLowerCase() === g('status').toLowerCase());
+    return { line: hi + i + 2, _note: c.note, student_name: g('student_name'), mobile: normMobile(g('mobile')), email: g('email').toLowerCase(), city: g('city'), level: c.level, programme: c.programme, branch: c.branch,
+      status: st || 'New', notes: g('notes'), data_source: g('data_source') || defaults.data_source || '', data_location: g('data_location') || defaults.data_location || '',
+      alt_mobile: normMobile(g('alt_mobile')), guardian_name: g('guardian_name'), guardian_mobile: normMobile(g('guardian_mobile')), address: g('address'), pincode: g('pincode'), school: g('school'), marks: g('marks') };
+  });
+  return { rows };
+}
+// Check rows without saving: errors, duplicates in the database, and repeats inside the same file
+async function checkLeads(rows) {
+  const seen = new Map(), out = [];
+  for (const r of rows) {
+    const body = { ...r, city: r.city || (r.data_location ? String(r.data_location).split(',')[0] : '') };
+    const { errors, data } = teamData(body); const pd = profileData(body, { mobile: data.mobile }); Object.assign(errors, pd.errors);
+    if (errors.course && r._note) errors.course = r._note;
+    const problems = Object.values(errors);
+    let dup = null;
+    if (!problems.length) {
+      const keys = [data.mobile, pd.extra.alt_mobile, data.email].filter(Boolean);
+      const c = await db.findContactClash({ mobile: data.mobile, alt: pd.extra.alt_mobile, email: data.email });
+      const twin = keys.map((k) => seen.get(k)).find(Boolean);
+      if (c) dup = clashMessage(c);
+      else if (twin) dup = `Repeated in this file (same ${twin.key.includes('@') ? 'email' : 'mobile'} as line ${twin.line})`;
+      keys.forEach((k) => { if (!seen.has(k)) seen.set(k, { line: r.line, key: k }); });
+    }
+    out.push({ ...r, state: problems.length ? 'error' : dup ? 'duplicate' : 'ready', problems, dup });
+  }
+  return out;
+}
+async function counsellorFor(req, id) {
+  if (req.user.role !== 'admin') return undefined; // a counsellor's uploads are always theirs
+  const n = parseInt(id, 10); if (!n) return null;
+  const u = await db.getUser(n); if (!u || !Number(u.active) || u.kind === 'caller') throw new Error('Choose an active counsellor.');
+  return { id: u.id, name: u.name };
+}
+app.post('/api/leads/preview', requireAdminOrCounsellor, requireXhr, importLimiter, express.raw({ type: () => true, limit: '5mb' }), async (req, res) => {
+  try {
+    const name = String(req.query.name || '');
+    if (!/\.(xlsx|csv|pdf)$/i.test(name)) return res.status(400).json({ error: 'Please choose an Excel (.xlsx), CSV or PDF file. Old .xls files: open in Excel and "Save as" .xlsx.' });
+    if (!Buffer.isBuffer(req.body) || req.body.length < 20) return res.status(400).json({ error: 'The file looks empty.' });
+    const grid = await leadGrid(req.body, name);
+    const defaults = { level: clean(req.query.level, 4), programme: clean(req.query.programme, 60), branch: clean(req.query.branch, 60), data_source: clean(req.query.source, 80), data_location: clean(req.query.location, 80) };
+    const g = gridToLeads(grid, defaults);
+    if (g.error) return res.status(400).json({ error: /\.pdf$/i.test(name) ? 'No students found in this PDF. It needs one student per line with a 10-digit mobile number (a scanned image PDF cannot be read — please use Excel).' : g.error });
+    if (!g.rows.length) return res.status(400).json({ error: 'The file has no student rows below the header.' });
+    if (g.rows.length > 1000) return res.status(400).json({ error: `The file has ${g.rows.length} rows. Please upload at most 1000 students at a time.` });
+    const rows = (await checkLeads(g.rows)).map(({ _note, ...x }) => x);
+    res.json({ ok: true, name, rows, counts: { total: rows.length, ready: rows.filter((r) => r.state === 'ready').length, duplicate: rows.filter((r) => r.state === 'duplicate').length, error: rows.filter((r) => r.state === 'error').length } });
+  } catch (e) { console.error('lead preview', e.message); res.status(400).json({ error: e.message && /^That (file|PDF)/.test(e.message) ? e.message : 'Could not read that file. Please use the template, or save it again as .xlsx.' }); }
+});
+app.post('/api/leads/import', requireAdminOrCounsellor, requireXhr, importLimiter, express.json({ limit: '2mb' }), async (req, res) => {
+  try {
+    const rows = Array.isArray(req.body.rows) ? req.body.rows.slice(0, 1001) : [];
+    if (!rows.length) return res.status(400).json({ error: 'Nothing to import.' });
+    if (rows.length > 1000) return res.status(400).json({ error: 'At most 1000 students at a time.' });
+    let counsellor; try { counsellor = await counsellorFor(req, req.body.counsellor_id); } catch (e) { return res.status(400).json({ error: e.message }); }
+    const me = req.user.role === 'admin' ? { role: 'admin', id: null, name: ADMIN_NAME() } : req.user;
+    const result = { added: [], duplicates: [], errors: [] };
+    for (const raw of rows) {
+      const r = {}; for (const k of ['student_name', 'mobile', 'email', 'city', 'level', 'programme', 'branch', 'status', 'notes', 'data_source', 'data_location', 'alt_mobile', 'guardian_name', 'guardian_mobile', 'address', 'pincode', 'school', 'marks']) r[k] = String(raw[k] ?? '').slice(0, 300);
+      const line = parseInt(raw.line, 10) || 0;
+      if (!STATUSES.includes(r.status)) r.status = 'New';
+      const out = await pushStudent(r, me, req.body.sms === true, { counsellor, via: `bulk upload ${clean(req.body.file, 60)}` });
+      if (out.errors) { if (out.errors.course) { const n = matchCourse(r.level, r.programme, r.branch).note; if (n) out.errors.course = n; } result.errors.push({ line, name: r.student_name, problems: Object.values(out.errors) }); }
+      else if (out.duplicate) result.duplicates.push({ line, name: r.student_name, ref: out.duplicate.ref_no, owner: out.clash ? clashMessage(out.clash) : dupMessage(out.duplicate) });
+      else result.added.push({ line, name: out.row.student_name, ref: out.row.ref_no });
+    }
+    audit(req, 'bulk_upload', `${clean(req.body.file, 60)}: ${result.added.length} added, ${result.duplicates.length} duplicates blocked, ${result.errors.length} errors${counsellor ? ' → ' + counsellor.name : ''}`, 'info');
+    res.json({ ok: true, total: rows.length, ...result });
+  } catch (e) { console.error('lead import', e); res.status(500).json({ error: 'Import stopped because of an error. Students added so far are saved; please check and upload the rest again.' }); }
+});
+// add ONE student (admin; counsellors use /api/team/enquiries)
+app.post('/api/leads/one', requireAdminOrCounsellor, requireXhr, express.json({ limit: '64kb' }), async (req, res) => {
+  let counsellor; try { counsellor = await counsellorFor(req, req.body.counsellor_id); } catch (e) { return res.status(400).json({ error: e.message }); }
+  const me = req.user.role === 'admin' ? { role: 'admin', id: null, name: ADMIN_NAME() } : req.user;
+  const c = matchCourse(req.body.level, req.body.programme, req.body.branch);
+  const r = await pushStudent({ ...req.body, ...c }, me, req.body.sendSms === true, { counsellor });
+  if (r.errors) return res.status(400).json({ error: 'Please check the highlighted fields.', fields: r.errors });
+  if (r.duplicate) { audit(req, 'duplicate_blocked', r.duplicate.ref_no, 'info'); return res.status(409).json({ error: `Not added — ${r.clash ? clashMessage(r.clash) : dupMessage(r.duplicate)}.`, ref: r.duplicate.ref_no, id: req.user.role === 'admin' ? r.duplicate.id : undefined }); }
+  audit(req, 'student_added', r.row.ref_no, 'info');
+  res.json({ ok: true, row: req.user.role === 'admin' ? r.row : masked(r.row) });
+});
+app.get('/api/leads/template.xlsx', requireAdminOrCounsellor, async (_req, res) => {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Students');
+  ws.columns = [['Student Name', 26], ['Mobile', 14], ['Alternate Mobile', 16], ['Email', 28], ['City', 16], ['Level', 8], ['Programme', 18], ['Branch', 34], ['Status', 18],
+    ['Parent Name', 22], ['Parent Mobile', 15], ['Address', 34], ['PIN Code', 10], ['School / College', 28], ['Marks', 12], ['Notes', 30], ['Source', 24], ['Location', 22]].map(([header, width]) => ({ header, width }));
+  ws.getRow(1).eachCell((c) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B1F4B' } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+  ws.getRow(1).height = 30;
+  const ex = wb.addWorksheet('Example');
+  ex.columns = ws.columns.map((c) => ({ header: c.header, width: c.width })); ex.getRow(1).font = { bold: true };
+  const p0 = (LEVELS.UG || [])[0] || { name: 'B.Tech', branches: [] }, pg0 = (LEVELS.PG || [])[0] || { name: 'MBA', branches: [] };
+  ex.addRow(['Aarya Sharma', '9876543210', '9822001122', 'aarya@example.com', 'Pune', 'UG', p0.name, (p0.branches || [])[0] || '', 'New', 'Sunil Sharma', '9890011223', 'Flat 4, Shivajinagar', '411005', 'Modern College', '82%', 'Met at school fair', 'School fair', 'Shivajinagar, Pune']);
+  ex.addRow(['Rohan Deshmukh', '8123456789', '', '', 'Nashik', 'PG', pg0.name, (pg0.branches || [])[0] || '', 'Contacted', '', '', '', '', '', '', 'Only Name, Mobile, City and Programme are required', '', '']);
+  const lists = wb.addWorksheet('Lists');
+  const progs = [...(LEVELS.UG || []).map((p) => p.name), ...(LEVELS.PG || []).map((p) => p.name)];
+  const branches = [...new Set([...(LEVELS.UG || []), ...(LEVELS.PG || [])].flatMap((p) => p.branches || []))];
+  lists.getColumn(1).values = ['Level', 'UG', 'PG']; lists.getColumn(2).values = ['Programme', ...progs]; lists.getColumn(3).values = ['Branch', ...branches]; lists.getColumn(4).values = ['Status', ...STATUSES];
+  [1, 2, 3, 4].forEach((i) => { lists.getColumn(i).width = 36; lists.getCell(1, i).font = { bold: true }; });
+  for (let r = 2; r <= 1001; r++) {
+    ws.getCell(`F${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['Lists!$A$2:$A$3'] };
+    ws.getCell(`G${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Lists!$B$2:$B$${progs.length + 1}`] };
+    if (branches.length) ws.getCell(`H${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Lists!$C$2:$C$${branches.length + 1}`] };
+    ws.getCell(`I${r}`).dataValidation = { type: 'list', allowBlank: true, formulae: [`Lists!$D$2:$D$${STATUSES.length + 1}`] };
+    ['B', 'C', 'K', 'M'].forEach((c) => { ws.getCell(`${c}${r}`).numFmt = '@'; });
+  }
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${tenant.code()}_Student_Upload_Template.xlsx"`);
+  await wb.xlsx.write(res); res.end();
+});
+
 // ---------- main admin: team management ----------
 const genPassword = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'; return Array.from(crypto.randomBytes(10), (b) => a[b % a.length]).join(''); };
 // ---------- main admin: Security centre ----------
@@ -827,8 +1052,10 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
 });
 app.post('/api/admin/users', requireAdmin, requireXhr, async (req, res) => {
   const name = clean(req.body.name, 60), username = clean(req.body.username, 30).toLowerCase(), mobile = String(req.body.mobile || '').replace(/\D/g, '').slice(-10);
-  const password = String(req.body.password || '') || genPassword();
+  const typed = String(req.body.password || ''), password = typed || genPassword();
+  const email = clean(req.body.email, 120).toLowerCase();
   if (name.length < 2) return res.status(400).json({ error: 'Please enter the full name.' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return res.status(400).json({ error: 'Enter their email address — their login details are sent there.' });
   if (!/^[a-z0-9._-]{3,30}$/.test(username) || username === ADMIN_USER().toLowerCase()) return res.status(400).json({ error: 'Username: 3–30 letters, numbers, dot, dash or underscore.' });
   if (!/^[6-9]\d{9}$/.test(mobile)) return res.status(400).json({ error: "Enter a 10-digit WhatsApp mobile number for this account." });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
@@ -836,9 +1063,12 @@ app.post('/api/admin/users', requireAdmin, requireXhr, async (req, res) => {
   const kind = req.body.kind === 'caller' ? 'caller' : 'counsellor';
   let parent_id = null;
   if (kind === 'caller' && req.body.parent_id) { const p = await db.getUser(parseInt(req.body.parent_id, 10)); if (p && p.kind === 'counsellor') parent_id = p.id; }
-  const user = await db.createUser({ name, username, mobile, kind, parent_id, pass_hash: await bcrypt.hash(password, 12) });
+  if (typed && (typed.length < 8 || !/[A-Za-z]/.test(typed) || !/\d/.test(typed))) return res.status(400).json({ error: 'Password: at least 8 characters with letters and numbers (or leave it empty — they set their own from the email).' });
+  const user = await db.createUser({ name, username, mobile, kind, parent_id, email, pass_hash: await bcrypt.hash(password, 12) });
   audit(req, 'sub_admin_created', `${name} (@${username}) · ${kind === 'caller' ? 'calling team' : 'counsellor (data entry)'}`, 'info');
-  res.json({ ok: true, user, password });
+  const sent = typed ? { ok: false, error: 'you set the password yourself' } : await AC.sendUserLogin(req, user, 'invite');
+  // the one-time password is shown on screen only if the email could not be sent (so the admin can share it another way)
+  res.json({ ok: true, user, emailed: sent.ok, emailError: sent.ok ? undefined : sent.error, password: sent.ok ? undefined : (typed ? undefined : sent.temp) });
 });
 app.patch('/api/admin/users/:id', requireAdmin, requireXhr, async (req, res) => {
   const id = parseInt(req.params.id, 10);
@@ -846,6 +1076,7 @@ app.patch('/api/admin/users/:id', requireAdmin, requireXhr, async (req, res) => 
   const upd = {}; let password;
   if (req.body.name !== undefined) upd.name = clean(req.body.name, 60);
   if (req.body.mobile !== undefined) upd.mobile = String(req.body.mobile).replace(/\D/g, '').slice(-10);
+  if (req.body.email !== undefined) { const e = clean(req.body.email, 120).toLowerCase(); if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) return res.status(400).json({ error: 'That email address looks wrong.' }); upd.email = e; audit(req, 'account_email_changed', `user #${id} → ${sec.maskEmail(e)}`, 'medium'); }
   if (req.body.active !== undefined) upd.active = !!req.body.active;
   if (req.body.parent_id !== undefined) upd.parent_id = req.body.parent_id ? parseInt(req.body.parent_id, 10) : null;
   if (req.body.resetPassword) { password = genPassword(); upd.pass_hash = await bcrypt.hash(password, 12); audit(req, 'password_reset', `user #${id} (old sessions signed out)`, 'info'); }
@@ -1248,6 +1479,13 @@ setInterval(() => {
 }, 10 * 60 * 1000);
 
 Object.assign(CC, { readToken, db, audit, requireAdmin, sendView, istToday, clean, bcrypt, genPassword, ExcelJS, setSession, PUBLIC_URL, ADMIN_NAME });
+// ✉️ college-branded emails + 🔑 account login emails (set-password links, resend, forgot password)
+const mail = require('./mailkit')({ db, getMailer: () => mailer, ACADEMIC_YEAR, ALERT_EMAIL_TO });
+const AC = { db, sec, audit, mail, requireAdmin, requireXhr, rateLimit, clean, siteUrl, sendView, setCollegeAdminHash: (...a) => CC.setCollegeAdminHash(...a) };
+require('./accounts')(app, AC);
+Object.assign(CC, { sec, mail, trustedOrigin, sendCollegeAdminLogin: AC.sendCollegeAdminLogin });
+const smail = require('./studentmail')({ db, mail, sec, ACADEMIC_YEAR });
+require('./formbuilder')(app, { db, mail, sec, audit, requireAdmin, requireXhr, express, ALERT_EMAIL_TO, trustedOrigin, whoName: (req) => { const t = readToken(req); return t ? (t.n || (t.role === 'admin' ? ADMIN_NAME() : t.u)) : 'admin'; } }); // 🧩 Form & emails
 // ---------- API keys: other portals push students in (see integrations.js) ----------
 async function pushFromApi(s, key) {
   const body = { ...s, consent: true, data_source: clean(s.source || key.name, 80), data_location: clean(s.location, 80), notes: s.remarks };
@@ -1263,10 +1501,10 @@ async function pushFromApi(s, key) {
 }
 require('./integrations')(app, { db, audit, requireAdmin, requireXhr, express, bcrypt, clean, notifyAdmin, siteUrl, LEVELS, pushFromApi, SECRET: SESSION_SECRET, ADMIN_HASH });
 require('./deb')(app, { db, sec, audit, requireAdmin, requireXhr, express, bcrypt, ExcelJS, LEVELS, ADMIN_HASH }); // Online Learning colleges only
-require('./plus')(app, { forEachCollege: collegesApi.forEachCollege, loadCollege: (slug) => collegesApi.load(slug), db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, getMailer: () => mailer, ALERT_EMAIL_TO, ADMIN_NAME, ADMIN_USER, STATUSES,
-  CALL_OUTCOMES, LEVELS, ACADEMIC_YEAR, CONTACTS, PUBLIC_URL, siteUrl, IS_PROD, teamRow, masked, counsellorOf, istToday, clean, sendView, bcrypt, genPassword, sms, express, rateLimit, QRCode, PDFDocument, ExcelJS, dupMessage, validDate });
+require('./plus')(app, { lastOrigin: () => DEF_PUBLIC_URL || trustedOrigin(null), smail, forEachCollege: collegesApi.forEachCollege, loadCollege: (slug) => collegesApi.load(slug), db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, getMailer: () => mailer, ALERT_EMAIL_TO, ADMIN_NAME, ADMIN_USER, STATUSES,
+  CALL_OUTCOMES, LEVELS, ACADEMIC_YEAR, CONTACTS, PUBLIC_URL, siteUrl, IS_PROD, teamRow, masked, counsellorOf, istToday, clean, sendView, bcrypt, genPassword, sms, express, rateLimit, QRCode, PDFDocument, ExcelJS, dupMessage, validDate, profileData, normMobile, clashMessage, resolveRegion });
 
-require('./cancel')(app, { db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, ADMIN_NAME, ACADEMIC_YEAR, siteUrl, teamRow, masked, clean, sendView, express, rateLimit, PDFDocument }); // ↩️ admission cancellation & refund
+require('./cancel')(app, { smail, db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, ADMIN_NAME, ACADEMIC_YEAR, siteUrl, teamRow, masked, clean, sendView, express, rateLimit, PDFDocument }); // ↩️ admission cancellation & refund
 
 app.get('/api/mail/verify', (req, res) => {
   const n = mailNonces.get(String(req.query.n || '')); const to = String(req.query.to || '').toLowerCase();
@@ -1277,5 +1515,15 @@ app.get('/api/mail/verify', (req, res) => {
 app.get('/healthz', (_req, res) => res.send('ok'));
 app.use((_req, res) => res.redirect('/'));
 
-db.init().then(() => app.listen(PORT, () => console.log(`Yash InfoTech Admission CRM (Yash InfoTech portal) running on http://localhost:${PORT}`)))
+db.init().then(() => app.listen(PORT, () => {
+  console.log(`Yash InfoTech Admission CRM (Yash InfoTech portal) running on http://localhost:${PORT}`);
+  // bring every college database up to date right away (new columns / tables), instead of on its first visit
+  setTimeout(async () => {
+    if (!db.usePg()) return;
+    const list = await db.registry.all().catch(() => []);
+    let ok = 0;
+    for (const r of list) { try { await collegesApi.load(r.slug); ok++; } catch (e) { console.error(`College ${r.slug}: database update failed —`, e.message); } }
+    if (list.length) console.log(`College databases ready: ${ok}/${list.length}`);
+  }, 2000);
+}))
   .catch((e) => { console.error('DB init failed', e); process.exit(1); });

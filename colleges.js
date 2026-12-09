@@ -48,6 +48,7 @@ module.exports = function colleges(app, C) {
     }
   }
   C.forEachCollege = forEachCollege;
+  C.setCollegeAdminHash = async (slug, hash) => { await db.registry.update(slug, { admin_hash: hash }); cache.delete(slug); };
 
   // ---------- routing: /c/<slug>/… runs inside that college ----------
   const SLUG = /^\/c\/([a-z0-9][a-z0-9-]{1,28}[a-z0-9])(\/.*)?$/;
@@ -80,7 +81,7 @@ module.exports = function colleges(app, C) {
   }
 
   // ---------- pages for a college: same screens, its own name / logo / links ----------
-  const STATIC = /^\/(style\.css|app\.js|admin\.css|guard\.js|panel\.js|help\.js|login\.js|apply\.js|apply\.css|tenant-shim\.js|yash-logo\.png|yash-mark\.png|api-keys\.js|deb-tab\.js|cancel-tab\.js|refund\.js|refund\.css|platform\.css|chat\.css|chat\.js|protect\.js|favicon[^"]*|fonts\/)/;
+  const STATIC = /^\/(style\.css|app\.js|admin\.css|guard\.js|panel\.js|help\.js|login\.js|apply\.js|apply\.css|tenant-shim\.js|yash-logo\.png|yash-mark\.png|api-keys\.js|deb-tab\.js|cancel-tab\.js|setpass\.js|formbuilder\.js|refund\.js|refund\.css|platform\.css|chat\.css|chat\.js|protect\.js|leads\.js|favicon[^"]*|fonts\/)/;
   function brandHtml(html, req) {
     const t = tenant.cur(), b = tenant.base();
     const tok = req && C.readToken ? C.readToken(req) : null;
@@ -173,7 +174,7 @@ module.exports = function colleges(app, C) {
     j.colleges.push({ name: tenant.DEFAULT.name, short: tenant.DEFAULT.short, status: 'active', link: '/', stats: await statsFor(null) });
     for (const r of await db.registry.all()) { let st = null; try { st = await statsFor(await load(r.slug)); } catch { /* shown as blank */ } j.colleges.push({ name: r.name, short: r.short, status: r.status, link: `/c/${r.slug}/`, stats: st }); }
     const wb = new C.ExcelJS.Workbook(), ws = wb.addWorksheet('All colleges');
-    const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`;
+    const origin = C.PUBLIC_URL() || C.trustedOrigin(req);
     ws.columns = [['College', 38], ['Code', 10], ['Status', 11], ['Enquiries', 11], ['Today', 8], ['Last 7 days', 11], ['Admitted', 10], ['Conversion %', 13], ['Forms submitted', 15], ['Paid', 8], ['Fees collected (₹)', 18], ['Team accounts', 14], ['Waiting 24h+', 13], ['API keys', 10], ['Last enquiry', 20], ['Form link', 46]].map(([header, width]) => ({ header, width }));
     for (const c of j.colleges) { const s = c.stats || {};
       ws.addRow([c.name, c.short, c.status, s.total, s.today, s.week, s.admitted, s.total ? Math.round((s.admitted / s.total) * 1000) / 10 : 0, s.apps, s.paid, s.collected, s.team, s.untouched, s.apiKeys, s.lastAt ? new Date(s.lastAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) : '', origin + c.link]); }
@@ -318,11 +319,13 @@ module.exports = function colleges(app, C) {
   }
   // email the new college admin their login details
   const esc2 = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  async function mailLogin(to, { college, user, password, links, reset }) {
-    const subject = `${college}: your admission CRM ${reset ? 'new password' : 'login details'}`;
-    const text = `Hello,\n\n${reset ? 'Your admin password for' : 'Your admission CRM is ready for'} ${college}.\n\nAdmin login page: ${links.admin}\nUsername: ${user}\nPassword: ${password}\n\nStudent enquiry form: ${links.form}\nQR poster (print): ${links.poster}\n\nFor safety, please change your password after your first login and do not share this email.\n\n- Admission CRM`;
-    const html = `<div style="font-family:Arial,sans-serif;max-width:560px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>${esc2(college)} - ${reset ? 'new admin password' : 'your admission CRM is ready'}</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:20px;border-radius:0 0 10px 10px"><p style="margin:0 0 10px"><a href="${esc2(links.admin)}" style="background:#0B1F4B;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;display:inline-block">Open admin login</a></p><table style="font-size:15px;margin:10px 0"><tr><td style="padding:4px 14px 4px 0;color:#64748b">Username</td><td><b>${esc2(user)}</b></td></tr><tr><td style="padding:4px 14px 4px 0;color:#64748b">Password</td><td><b style="font-family:monospace">${esc2(password)}</b></td></tr></table><p style="font-size:14px;margin:8px 0">Admin login: <a href="${esc2(links.admin)}">${esc2(links.admin)}</a><br>Student enquiry form: <a href="${esc2(links.form)}">${esc2(links.form)}</a><br>QR poster: <a href="${esc2(links.poster)}">${esc2(links.poster)}</a></p><p style="color:#64748b;font-size:13px;margin:12px 0 0">Please change your password after the first login and do not share this email.</p></div></div>`;
-    try { await C.mail({ to, subject, text, html, name: 'Admission CRM' }); return { ok: true }; } catch (e) { console.error('login email', e.message); return { ok: false, error: String(e.message).slice(0, 120) }; }
+  async function mailLogin(to, { college, user, password, links }) {
+    try {
+      const r = await C.mail.send({ to, subject: `${college}: your admin password was changed`, kind: 'college_admin_set', title: 'Your admin login details 🔑',
+        intro: `Your admin account for ${college} was updated by the portal owner.`, rows: [['College', college], ['Admin username', user], ['Password', password], ['Admin login page', links.admin], ['Student enquiry link', links.form]],
+        button: { label: 'Sign in now', url: links.admin }, note: 'Please change your password after you sign in and do not share this email.' });
+      return r && r.ok === false ? { ok: false, error: String(r.error || 'not sent').slice(0, 120) } : { ok: true };
+    } catch (e) { console.error('login email', e.message); return { ok: false, error: String(e.message).slice(0, 120) }; }
   }
 
   // --- create / update a college ---
@@ -364,10 +367,10 @@ module.exports = function colleges(app, C) {
       admin_name: C.clean(b.adminName, 60) || 'Admin', admin_email: adminEmail, admin_mobile: String(b.adminMobile || '').replace(/\D/g, '').slice(-10), status: 'active' });
     try { await load(slug, true); } catch (e) { return res.status(500).json({ error: 'College saved, but its database could not be prepared: ' + e.message.slice(0, 150) }); }
     C.audit(req, 'college_created', `${c.cfg.type === 'ol' ? '[Online Learning] ' : ''}${c.name} (/c/${slug}) · ${c.cfg.catalogue.UG.length + c.cfg.catalogue.PG.length} programmes · own database ${dbName}`, 'high');
-    const origin = C.PUBLIC_URL() || `${req.protocol}://${req.get('host')}`;
-    const links = { form: `${origin}/c/${slug}/`, admin: `${origin}/c/${slug}/admin/login`, poster: `${origin}/c/${slug}/qr-poster.pdf` };
-    const mailed = await mailLogin(adminEmail, { college: c.name, user: adminUser, password, links });
-    res.json({ ok: true, slug, password, adminUser, links, emailed: mailed.ok, emailTo: adminEmail, emailError: mailed.error, learnedWebsite: !!c.cfg.knowledge });
+    const origin = C.PUBLIC_URL() || C.trustedOrigin(req);
+    let emailed = { ok: false, error: 'not sent' };
+    try { const ctx = await load(slug, true); emailed = await tenant.als.run(ctx, () => C.sendCollegeAdminLogin(req, 'invite', `${origin}/c/${slug}`)); } catch (e) { emailed = { ok: false, error: e.message }; }
+    res.json({ ok: true, slug, password: emailed.ok ? undefined : (emailed.temp || password), adminUser, emailed: emailed.ok, emailError: emailed.ok ? undefined : emailed.error, adminEmail, links: { form: `${origin}/c/${slug}/`, admin: `${origin}/c/${slug}/admin/login`, poster: `${origin}/c/${slug}/qr-poster.pdf` } });
   });
   app.put(['/api/platform/colleges/:slug', '/api/college/profile'], either, C.requireXhr, C.express.json({ limit: '1mb' }), async (req, res) => {
     const r = await db.registry.get(slugOf(req)); if (!r) return res.status(404).json({ error: 'Not found' });
@@ -403,6 +406,13 @@ module.exports = function colleges(app, C) {
     const r = await db.registry.get(slugOf(req)); if (!r) return res.status(404).json({ error: 'Not found' });
     res.json({ rows: catalogueRows(JSON.parse(r.config || '{}').catalogue) });
   });
+  // send (or resend) the college admin's login details by email
+  app.post('/api/platform/colleges/:slug/send-login', requireOwner, C.requireXhr, async (req, res) => {
+    const ctx = await load(req.params.slug, true); if (!ctx) return res.status(404).json({ error: 'Not found' });
+    const origin = C.PUBLIC_URL() || C.trustedOrigin(req);
+    const r = await tenant.als.run(ctx, () => C.sendCollegeAdminLogin(req, 'resend', `${origin}/c/${ctx.slug}`));
+    res.status(r.ok ? 200 : 400).json(r.ok ? { ok: true, to: C.sec.maskEmail(ctx.admin.email) } : { error: r.error, password: r.temp });
+  });
   // the platform owner opens a college's dashboard (signed in as that college's admin; recorded in its log)
   app.post('/api/platform/colleges/:slug/open', requireOwner, C.requireXhr, async (req, res) => {
     const ctx = await load(req.params.slug); if (!ctx) return res.status(404).json({ error: 'Not found' });
@@ -422,5 +432,7 @@ module.exports = function colleges(app, C) {
     res.setHeader('Content-Disposition', 'attachment; filename="Programmes_Template.xlsx"');
     await wb.xlsx.write(res); res.end();
   });
+
+  require('./forgot')(app, C, { db, bcrypt, cache, tenant, brandHtml, esc });
   return { load, forEachCollege, statsFor };
 };

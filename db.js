@@ -10,7 +10,7 @@ const tenant = require('./tenant');
 // the current college's database (default = the original Yash InfoTech database)
 const P = () => { const t = tenant.als.getStore(); return t && t.pool ? t.pool : pool; };
 
-const COLS = 'id, ref_no, student_name, mobile, email, city, region, level, programme, branch, programme_group, course, status, notes, mobile_verified, sms_status, source, created_by_id, created_by_name, counsellor_id, counsellor_name, created_at, updated_at, next_action_date, last_call_at, last_call_outcome, call_count, caller_id, caller_name, caller_assigned_at, data_source, data_location, dup_of, app_status, admission_type, ai_attempts, ai_pending_at, ai_call_id';
+const COLS = 'id, ref_no, student_name, mobile, email, city, region, level, programme, branch, programme_group, course, status, notes, mobile_verified, sms_status, source, created_by_id, created_by_name, counsellor_id, counsellor_name, created_at, updated_at, next_action_date, last_call_at, last_call_outcome, call_count, caller_id, caller_name, caller_assigned_at, data_source, data_location, dup_of, app_status, admission_type, ai_attempts, ai_pending_at, ai_call_id, alt_mobile, guardian_name, guardian_mobile, address, pincode, school, marks, profile_updated_at, profile_updated_by';
 const NEW_COLS = [['city', 'TEXT'], ['region', 'TEXT'], ['mobile_verified', 'INTEGER DEFAULT 0'], ['sms_status', 'TEXT'], ['level', 'TEXT'], ['programme', 'TEXT'], ['branch', 'TEXT'],
   ['created_by_id', 'INTEGER'], ['created_by_name', 'TEXT'], ['counsellor_id', 'INTEGER'], ['counsellor_name', 'TEXT'], ['mobile_hash', 'TEXT'],
   ['next_action_date', 'TEXT'], ['last_call_at', 'TEXT'], ['last_call_outcome', 'TEXT'], ['call_count', 'INTEGER DEFAULT 0'],
@@ -18,7 +18,10 @@ const NEW_COLS = [['city', 'TEXT'], ['region', 'TEXT'], ['mobile_verified', 'INT
   ['caller_id', 'INTEGER'], ['caller_name', 'TEXT'], ['caller_assigned_at', 'TEXT'],
   // where the data came from (typed by the counsellor before uploading), duplicate link, admission form + AI caller state
   ['data_source', 'TEXT'], ['data_location', 'TEXT'], ['email_hash', 'TEXT'], ['dup_of', 'INTEGER'], ['app_status', 'TEXT'], ['admission_type', 'TEXT'],
-  ['ai_attempts', 'INTEGER DEFAULT 0'], ['ai_pending_at', 'TEXT'], ['ai_call_id', 'TEXT']];
+  ['ai_attempts', 'INTEGER DEFAULT 0'], ['ai_pending_at', 'TEXT'], ['ai_call_id', 'TEXT'],
+  // extra contact details a counsellor / admin can add later (personal values are encrypted; *_hash = blind index for duplicate checks)
+  ['alt_mobile', 'TEXT'], ['alt_hash', 'TEXT'], ['guardian_name', 'TEXT'], ['guardian_mobile', 'TEXT'], ['guardian_hash', 'TEXT'], ['address', 'TEXT'],
+  ['pincode', 'TEXT'], ['school', 'TEXT'], ['marks', 'TEXT'], ['profile_updated_at', 'TEXT'], ['profile_updated_by', 'TEXT']];
 // Admission applications (form data + documents are encrypted), payments and a per-student timeline
 const ID = () => (usePg ? 'SERIAL PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT');
 const EXTRA_TABLES = () => [
@@ -28,6 +31,9 @@ const EXTRA_TABLES = () => [
   `CREATE TABLE IF NOT EXISTS app_files (id ${ID()}, application_id INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT, mime TEXT, size INTEGER, data TEXT, at TEXT)`,
   `CREATE TABLE IF NOT EXISTS payments (id ${ID()}, application_id INTEGER NOT NULL, amount INTEGER NOT NULL, mode TEXT NOT NULL, reference TEXT, proof_file_id INTEGER,
     status TEXT NOT NULL, note TEXT, gateway_order TEXT, gateway_payment TEXT, receipt_no TEXT, created_at TEXT NOT NULL, verified_by TEXT, verified_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS account_tokens (id ${ID()}, uid INTEGER NOT NULL, purpose TEXT NOT NULL, token_hash TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL)`,
+  'CREATE INDEX IF NOT EXISTS idx_acct_tok ON account_tokens(token_hash)',
+  `CREATE TABLE IF NOT EXISTS email_log (id ${ID()}, kind TEXT, to_hint TEXT, subject TEXT, status TEXT, error TEXT, at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS cancellations (id ${ID()}, application_id INTEGER NOT NULL, enquiry_id INTEGER NOT NULL, case_no TEXT, stage TEXT NOT NULL, status TEXT NOT NULL,
     reason_cat TEXT, reason TEXT, requested_via TEXT, requested_by_id INTEGER, requested_by TEXT, requested_kind TEXT, pending_with INTEGER, pending_name TEXT, counselling TEXT,
     letter_file_id INTEGER, dean_name TEXT, approvals TEXT, log TEXT, paid_amount INTEGER, admitted_at TEXT, admission_type TEXT, refund_pct INTEGER, refund_deduction INTEGER,
@@ -37,7 +43,11 @@ const EXTRA_TABLES = () => [
   `CREATE TABLE IF NOT EXISTS timeline (id ${ID()}, enquiry_id INTEGER NOT NULL, at TEXT NOT NULL, actor TEXT, kind TEXT, text TEXT)`,
   'CREATE INDEX IF NOT EXISTS idx_app_enq ON applications(enquiry_id)', 'CREATE INDEX IF NOT EXISTS idx_files_app ON app_files(application_id)',
   'CREATE INDEX IF NOT EXISTS idx_pay_app ON payments(application_id)', 'CREATE INDEX IF NOT EXISTS idx_tl_enq ON timeline(enquiry_id)',
-  'CREATE INDEX IF NOT EXISTS idx_enq_ehash ON enquiries(email_hash)'];
+  'CREATE INDEX IF NOT EXISTS idx_enq_ehash ON enquiries(email_hash)', 'CREATE INDEX IF NOT EXISTS idx_enq_ahash ON enquiries(alt_hash)',
+  // call recordings attached to a student (audio is encrypted at rest)
+  `CREATE TABLE IF NOT EXISTS call_recordings (id ${ID()}, enquiry_id INTEGER NOT NULL, call_id INTEGER, name TEXT, mime TEXT, size INTEGER, duration INTEGER, data TEXT,
+    user_id INTEGER, user_name TEXT, note TEXT, at TEXT NOT NULL)`,
+  'CREATE INDEX IF NOT EXISTS idx_rec_enq ON call_recordings(enquiry_id)'];
 // Call log: every call / WhatsApp a counsellor makes, with outcome + feedback (feedback is encrypted)
 const CALLS_PG = `CREATE TABLE IF NOT EXISTS calls (id SERIAL PRIMARY KEY, enquiry_id INTEGER NOT NULL, user_id INTEGER, user_name TEXT, at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   channel TEXT, outcome TEXT, feedback TEXT, status_after TEXT, next_action_date TEXT)`;
@@ -74,6 +84,9 @@ async function init() {
     await P().query('CREATE INDEX IF NOT EXISTS idx_calls_enq ON calls(enquiry_id)');
     await P().query('CREATE INDEX IF NOT EXISTS idx_enq_next ON enquiries(next_action_date)');
     await P().query('ALTER TABLE users ADD COLUMN IF NOT EXISTS parent_id INTEGER');
+    await P().query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT');
+    await P().query('ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change INTEGER DEFAULT 0');
+    await P().query('ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_exp TEXT');
     for (const t of EXTRA_TABLES()) await P().query(t);
   } else {
     let Database;
@@ -101,6 +114,9 @@ async function init() {
     sqlite.exec('CREATE INDEX IF NOT EXISTS idx_enq_mhash ON enquiries(mobile_hash); CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);');
     sqlite.exec(CALLS_SQLITE + '; CREATE INDEX IF NOT EXISTS idx_calls_enq ON calls(enquiry_id); CREATE INDEX IF NOT EXISTS idx_enq_next ON enquiries(next_action_date);');
     if (!sqlite.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'parent_id')) sqlite.exec('ALTER TABLE users ADD COLUMN parent_id INTEGER');
+    if (!sqlite.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'email')) sqlite.exec('ALTER TABLE users ADD COLUMN email TEXT');
+    if (!sqlite.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'must_change')) sqlite.exec('ALTER TABLE users ADD COLUMN must_change INTEGER DEFAULT 0');
+    if (!sqlite.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'temp_exp')) sqlite.exec('ALTER TABLE users ADD COLUMN temp_exp TEXT');
     for (const t of EXTRA_TABLES()) sqlite.exec(t);
   }
   await migrateProgrammes();
@@ -160,11 +176,45 @@ async function findSameStudent(mobile, email) {
 }
 
 const q = (sql) => (usePg ? sql : sql.replace(/\$\d+/g, '?'));
+// Is this contact already used by ANOTHER student? Checks the main mobile, the alternate mobile and the email of every record.
+async function findContactClash({ mobile, alt, email } = {}, exceptId = 0) {
+  const phones = [...new Set([mobile, alt].filter(Boolean).map((m) => sec.blind(m)))];
+  const conds = [], vals = [];
+  if (phones.length) {
+    const list = phones.map((h) => { vals.push(h); return `$${vals.length}`; }).join(',');
+    conds.push(`mobile_hash IN (${list}) OR alt_hash IN (${list})`);
+  }
+  if (email) { vals.push(sec.blind(email)); conds.push(`email_hash = $${vals.length}`); }
+  if (!conds.length) return null;
+  vals.push(exceptId || 0);
+  const r = await get(`SELECT ${COLS}, mobile_hash, alt_hash, email_hash FROM enquiries WHERE (${conds.join(' OR ')}) AND id <> $${vals.length} ORDER BY id ASC LIMIT 1`, vals);
+  if (!r) return null;
+  const hit = (m) => m && [r.mobile_hash, r.alt_hash].includes(sec.blind(m));
+  return { row: norm(r), field: hit(mobile) ? 'mobile' : hit(alt) ? 'alt_mobile' : 'email' };
+}
+// Save extra profile details (only the keys given). Personal values are encrypted.
+async function updateProfile(id, f, by) {
+  const ENC = ['student_name', 'email', 'alt_mobile', 'guardian_name', 'guardian_mobile', 'address', 'school'], PLAIN = ['city', 'region', 'pincode', 'marks'];
+  const now = new Date().toISOString();
+  for (const [k, v] of Object.entries(f)) {
+    if (v === undefined) continue;
+    if (ENC.includes(k)) await run(`UPDATE enquiries SET ${k} = $1 WHERE id = $2`, [v ? sec.encrypt(v) : null, id]);
+    else if (PLAIN.includes(k)) await run(`UPDATE enquiries SET ${k} = $1 WHERE id = $2`, [v || null, id]);
+    else if (k === 'mobile') await run('UPDATE enquiries SET mobile = $1, mobile_hash = $2 WHERE id = $3', [sec.encrypt(v), sec.blind(v), id]);
+    if (k === 'email') await run('UPDATE enquiries SET email_hash = $1 WHERE id = $2', [v ? sec.blind(v) : '-', id]);
+    if (k === 'alt_mobile') await run('UPDATE enquiries SET alt_hash = $1 WHERE id = $2', [v ? sec.blind(v) : null, id]);
+    if (k === 'guardian_mobile') await run('UPDATE enquiries SET guardian_hash = $1 WHERE id = $2', [v ? sec.blind(v) : null, id]);
+  }
+  await run('UPDATE enquiries SET profile_updated_at = $1, profile_updated_by = $2, updated_at = $3 WHERE id = $4', [now, by || null, now, id]);
+  return getEnquiry(id);
+}
+
 async function all(sql, params = []) { return usePg ? (await P().query(sql, params)).rows : sqlite.prepare(q(sql)).all(...params); }
 async function get(sql, params = []) { return (await all(sql, params))[0]; }
 async function run(sql, params = []) { return usePg ? P().query(sql, params) : sqlite.prepare(q(sql)).run(...params); }
 
-const norm = (r) => r && ({ ...r, student_name: sec.decrypt(r.student_name), mobile: sec.decrypt(r.mobile), email: sec.decrypt(r.email), notes: sec.decrypt(r.notes) || '', mobile_verified: !!Number(r.mobile_verified), call_count: Number(r.call_count || 0), ai_attempts: Number(r.ai_attempts || 0), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString() });
+const norm = (r) => r && ({ ...r, student_name: sec.decrypt(r.student_name), mobile: sec.decrypt(r.mobile), email: sec.decrypt(r.email), notes: sec.decrypt(r.notes) || '',
+  alt_mobile: sec.decrypt(r.alt_mobile) || '', guardian_name: sec.decrypt(r.guardian_name) || '', guardian_mobile: sec.decrypt(r.guardian_mobile) || '', address: sec.decrypt(r.address) || '', school: sec.decrypt(r.school) || '', mobile_verified: !!Number(r.mobile_verified), call_count: Number(r.call_count || 0), ai_attempts: Number(r.ai_attempts || 0), created_at: new Date(r.created_at).toISOString(), updated_at: new Date(r.updated_at).toISOString() });
 
 async function insertEnquiry(e) {
   const now = e.created_at || new Date().toISOString();
@@ -265,7 +315,7 @@ async function updateEnquiry(id, { status, notes, sms_status, counsellor_id, cou
 }
 async function deleteEnquiry(id) {
   await run('UPDATE enquiries SET dup_of = NULL WHERE dup_of = $1', [id]);
-  for (const t of ['calls', 'timeline']) await run(`DELETE FROM ${t} WHERE enquiry_id = $1`, [id]);
+  for (const t of ['calls', 'timeline', 'call_recordings']) await run(`DELETE FROM ${t} WHERE enquiry_id = $1`, [id]);
   await run('DELETE FROM enquiries WHERE id = $1', [id]);
   await relinkDuplicates();
 }
@@ -314,18 +364,20 @@ async function bumpOtpAttempts(mobile) { await run('UPDATE otps SET attempts = a
 async function clearOtp(mobile) { await run("UPDATE otps SET code_hash = '', expires_at = 0 WHERE mobile = $1", [sec.blind(mobile)]); }
 
 // ---------- team (sub-admin) users ----------
-const normU = (u) => u && ({ id: u.id, name: u.name, username: u.username, mobile: sec.decrypt(u.mobile) || '', role: u.role, kind: ['caller', 'ai'].includes(u.kind) ? u.kind : 'counsellor', parent_id: u.parent_id || null, active: !!Number(u.active),
+const normU = (u) => u && ({ id: u.id, name: u.name, username: u.username, mobile: sec.decrypt(u.mobile) || '', email: sec.decrypt(u.email) || '', must_change: !!Number(u.must_change || 0), role: u.role, kind: ['caller', 'ai'].includes(u.kind) ? u.kind : 'counsellor', parent_id: u.parent_id || null, active: !!Number(u.active),
   created_at: u.created_at && new Date(u.created_at).toISOString(), last_login: u.last_login ? new Date(u.last_login).toISOString() : null });
-async function createUser({ name, username, mobile, pass_hash, kind, parent_id }) {
+async function createUser({ name, username, mobile, pass_hash, kind, parent_id, email }) {
   const now = new Date().toISOString(), k = ['caller', 'ai'].includes(kind) ? kind : 'counsellor';
-  if (usePg) return normU((await P().query('INSERT INTO users (name, username, mobile, pass_hash, created_at, kind, parent_id) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [name, username, sec.encrypt(mobile), pass_hash, now, k, parent_id || null])).rows[0]);
-  const id = sqlite.prepare('INSERT INTO users (name, username, mobile, pass_hash, created_at, kind, parent_id) VALUES (?,?,?,?,?,?,?)').run(name, username, sec.encrypt(mobile), pass_hash, now, k, parent_id || null).lastInsertRowid;
+  if (usePg) { const u = (await P().query('INSERT INTO users (name, username, mobile, pass_hash, created_at, kind, parent_id, email) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [name, username, sec.encrypt(mobile), pass_hash, now, k, parent_id || null, email ? sec.encrypt(email) : null])).rows[0]; return normU(u); }
+  const id = sqlite.prepare('INSERT INTO users (name, username, mobile, pass_hash, created_at, kind, parent_id, email) VALUES (?,?,?,?,?,?,?,?)').run(name, username, sec.encrypt(mobile), pass_hash, now, k, parent_id || null, email ? sec.encrypt(email) : null).lastInsertRowid;
   return getUser(id);
 }
 async function getUser(id) { return normU(await get('SELECT * FROM users WHERE id = $1', [id])); }
 async function getUserAuth(username) { return get('SELECT * FROM users WHERE LOWER(username) = LOWER($1)', [username]); }
 async function listUsers() { return (await all('SELECT * FROM users ORDER BY active DESC, name ASC')).map(normU); }
-async function updateUser(id, { name, mobile, active, pass_hash, parent_id }) {
+async function updateUser(id, { name, mobile, active, pass_hash, parent_id, email, must_change, temp_exp }) {
+  if (must_change !== undefined) await run('UPDATE users SET must_change = $1, temp_exp = $2 WHERE id = $3', [must_change ? 1 : 0, must_change ? temp_exp || null : null, id]);
+  if (email !== undefined) await run('UPDATE users SET email = $1 WHERE id = $2', [email ? sec.encrypt(email) : null, id]);
   if (parent_id !== undefined) await run('UPDATE users SET parent_id = $1 WHERE id = $2', [parent_id || null, id]);
   if (name !== undefined) await run('UPDATE users SET name = $1 WHERE id = $2', [name, id]);
   if (mobile !== undefined) await run('UPDATE users SET mobile = $1 WHERE id = $2', [sec.encrypt(mobile), id]);
@@ -375,7 +427,7 @@ async function updateRow(table, id, obj) {
 }
 // Move everything from a duplicate entry to the first entry, then delete the duplicate
 async function mergeInto(keepId, dropId) {
-  for (const t of ['calls', 'applications', 'timeline']) await run(`UPDATE ${t} SET enquiry_id = $1 WHERE enquiry_id = $2`, [keepId, dropId]);
+  for (const t of ['calls', 'applications', 'timeline', 'call_recordings']) await run(`UPDATE ${t} SET enquiry_id = $1 WHERE enquiry_id = $2`, [keepId, dropId]);
   await run('UPDATE enquiries SET dup_of = $1 WHERE dup_of = $2', [keepId, dropId]);
   await run('DELETE FROM enquiries WHERE id = $1', [dropId]);
   await run('UPDATE enquiries SET call_count = (SELECT COUNT(*) FROM calls WHERE enquiry_id = $1) WHERE id = $2', [keepId, keepId]);
@@ -407,4 +459,4 @@ const registry = {
   update: async (slug, t) => { const cols = Object.keys(t); if (!cols.length) return; await pool.query(`UPDATE tenants SET ${cols.map((c, i) => `${c} = $${i + 1}`).join(', ')}, updated_at = NOW() WHERE slug = $${cols.length + 1}`, [...Object.values(t), slug]); },
 };
 
-module.exports = { makePool, createDatabase, initRegistry, registry, usePg: () => usePg, all, get, run, addEvent, listEvents, insertRow, updateRow, mergeInto, relinkDuplicates, findSameStudent, latestFeedback, assignMany, logCall, listCalls, callStats, insertAudit, listAudit, countUnseenAlerts, markAlertsSeen, getSetting, setSetting, rawSample, getEnquiry, findExisting, createUser, getUser, getUserAuth, listUsers, updateUser, touchLogin, init, insertEnquiry, findRecentDuplicate, listEnquiries, updateEnquiry, deleteEnquiry, getOtp, saveOtp, bumpOtpAttempts, clearOtp };
+module.exports = { findContactClash, updateProfile, makePool, createDatabase, initRegistry, registry, usePg: () => usePg, all, get, run, addEvent, listEvents, insertRow, updateRow, mergeInto, relinkDuplicates, findSameStudent, latestFeedback, assignMany, logCall, listCalls, callStats, insertAudit, listAudit, countUnseenAlerts, markAlertsSeen, getSetting, setSetting, rawSample, getEnquiry, findExisting, createUser, getUser, getUserAuth, listUsers, updateUser, touchLogin, init, insertEnquiry, findRecentDuplicate, listEnquiries, updateEnquiry, deleteEnquiry, getOtp, saveOtp, bumpOtpAttempts, clearOtp };

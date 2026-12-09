@@ -295,6 +295,7 @@ module.exports = function cancel(app, C) {
     await db.updateEnquiry(c.enquiry_id, { status: 'Admission Cancelled', app_status: 'Admission cancelled' });
     await db.addEvent(row.id, meName(u), 'cancel', `${c.case_no}: admission CANCELLED (approved by admin) · refund ${inr(amount)}`);
     audit(req, 'cancellation_approved', `${c.case_no} · refund ${inr(amount)}`, 'medium');
+    if (!noRefund && C.smail) C.smail.refund(row, { case_no: c.case_no, refund_amount: amount }, `${C.siteUrl(req)}/refund/${token}`);
     res.json({ ok: true, refund: amount, link: noRefund ? null : `${C.siteUrl(req)}/refund/${token}` });
   });
 
