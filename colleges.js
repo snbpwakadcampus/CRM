@@ -433,6 +433,5 @@ module.exports = function colleges(app, C) {
     await wb.xlsx.write(res); res.end();
   });
 
-  require('./forgot')(app, C, { db, bcrypt, cache, tenant, brandHtml, esc });
   return { load, forEachCollege, statsFor };
 };
