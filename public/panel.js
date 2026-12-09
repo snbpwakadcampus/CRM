@@ -47,7 +47,11 @@
           <button class="btn call" data-act="dial-phone" type="button" title="Phone call from your mobile">📞 Call</button>
           <button class="btn wa" data-act="dial-wa" type="button" title="Opens WhatsApp — tap the call icon there">📲 WhatsApp call</button>
           <button class="btn ghost" data-act="whatsapp" type="button">💬 WhatsApp message</button><button class="btn ghost" data-act="email" type="button">✉️ Email</button>
-          <button class="btn primary" data-act="form" type="button">🎓 Admission form</button><button class="btn ghost" data-act="log" type="button">✍️ Log call</button><button class="btn ghost" data-act="note" type="button">📝 Note</button></div>
+          <button class="btn primary" data-act="form" type="button">🎓 Admission form</button><button class="btn ghost" data-act="log" type="button">✍️ Log call</button><button class="btn ghost" data-act="note" type="button">📝 Note</button>
+          <button class="btn ghost" data-act="edit" type="button">✏️ Edit details</button><button class="btn ghost" data-act="rec" type="button">🎙 Call recording</button></div>
+        <div class="sp-alt" id="spAlt" hidden></div>
+        <div class="sp-pane" id="spEdit" hidden></div>
+        <div class="sp-pane" id="spRec" hidden></div>
         <div class="sp-pane" id="spCall" hidden>
           <b>✍️ How did the call go?</b> <span class="small muted" id="spCallVia"></span>
           <div class="chips-o" id="spOut"></div>
@@ -65,6 +69,7 @@
         <div class="sp-pane" id="spForm" hidden></div>
         <div class="sp-pane" id="spNote" hidden><label class="lab">Add a note to the timeline<textarea id="spNoteTxt" rows="2" maxlength="400" placeholder="e.g. Father will visit on Saturday with documents"></textarea></label><div class="sp-row"><span></span><button class="btn primary" id="spNoteSave" type="button">Save note</button></div></div>
         <div class="sp-apps" id="spApps"></div>
+        <div class="sp-recs" id="spRecs" hidden></div>
         <div><b class="small">🕑 Timeline</b><ol class="tl" id="spTl"></ol></div>
       </div></div></div>`);
     const m = $('#spModal');
@@ -77,7 +82,8 @@
     $('#spCallSave').addEventListener('click', async () => {
       if (!CALL.outcome) return toast('Choose how the call went');
       const j = await api(`/api/student/${S.row.id}/call`, { method: 'POST', body: JSON.stringify({ outcome: CALL.outcome, channel: CALL.channel, status: $('#spSt').value, next_action_date: $('#spNextDate').value, feedback: $('#spFb').value }) });
-      if (!j.ok) return toast(j.error || 'Could not save'); toast('✅ Call result saved'); showPane(null); reload();
+      if (!j.ok) return toast(j.error || 'Could not save'); toast('✅ Call result saved'); showPane(null); await reload();
+      if (CALL.outcome === 'Connected' && confirm('Call saved. Do you want to attach the call recording now?')) { renderRecPane(); showPane('spRec'); }
     });
     $('#spNoteSave').addEventListener('click', async () => {
       const j = await api(`/api/student/${S.row.id}/note`, { method: 'POST', body: JSON.stringify({ text: $('#spNoteTxt').value }) });
@@ -125,17 +131,114 @@
     el.hidden = false;
     el.innerHTML = `<span class="sp-next-i">${n[0]}</span><div><small>Suggested next step</small><b>${esc(n[1])}</b></div>${n[2] ? `<button class="btn primary xs" data-act="next" data-go="${esc(n[2])}" type="button">Do it →</button>` : ''}`;
   }
-  async function dial(channel) {
+  async function dial(channel, which) {
     const w = channel === 'whatsapp' ? window.open('about:blank', '_blank') : null;
-    const j = await api(`/api/student/${S.row.id}/dial`, { method: 'POST', body: JSON.stringify({ channel }) });
+    const j = await api(`/api/student/${S.row.id}/dial`, { method: 'POST', body: JSON.stringify({ channel, which }) });
     if (!j.tel) { if (w) w.close(); return toast(j.error || 'Not allowed'); }
     if (channel === 'whatsapp') { if (w) w.location = j.wa; else window.open(j.wa, '_blank'); toast('📲 WhatsApp opened — tap the 📞 call icon there. Log the result here after the call.'); }
     else { location.href = j.tel; toast('📞 Calling… log the result here after the call'); }
     openCallLog(channel === 'whatsapp' ? 'whatsapp' : 'call');
   }
-  function showPane(p) { ['spCompose', 'spForm', 'spNote', 'spCall'].forEach((id) => { $('#' + id).hidden = id !== p; }); }
+  function showPane(p) { ['spCompose', 'spForm', 'spNote', 'spCall', 'spEdit', 'spRec'].forEach((id) => { $('#' + id).hidden = id !== p; }); if (p !== 'spRec') stopRec(true); }
+
+  // ---------- ✏️ edit details ----------
+  const B = () => window.__b || '';
+  function renderEdit() {
+    const r = S.row, adm = S.me.role === 'admin', m = (v) => esc(v || '');
+    const masked = (v) => (!adm && v ? `placeholder="${m(v)} (saved — type to change)"` : `value="${m(v)}"`);
+    $('#spEdit').innerHTML = `<b>✏️ Edit student details</b> <span class="small muted">Changes are checked so that no two students share a mobile number or email, and are logged on the timeline.</span>
+      <form class="tform sp-edit" novalidate autocomplete="off">
+        <div class="tf-row"><label>Student name *<input name="student_name" maxlength="80" value="${m(r.student_name)}"></label>
+          <label>Main mobile ${adm ? '*' : '<small class="muted">(only the admin can change it)</small>'}<input name="mobile" inputmode="numeric" maxlength="13" ${adm ? `value="${m(r.mobile)}"` : `value="${m(r.mobile)}" disabled`}></label></div>
+        <div class="tf-row"><label>Alternate mobile<input name="alt_mobile" inputmode="numeric" maxlength="13" ${masked(r.alt_mobile)}></label>
+          <label>Email<input name="email" type="email" maxlength="120" ${masked(r.email)}></label></div>
+        <div class="tf-row"><label>Parent / guardian name<input name="guardian_name" maxlength="80" value="${m(r.guardian_name)}"></label>
+          <label>Parent mobile<input name="guardian_mobile" inputmode="numeric" maxlength="13" ${masked(r.guardian_mobile)}></label></div>
+        <label>Address<textarea name="address" rows="2" maxlength="300">${m(r.address)}</textarea></label>
+        <div class="tf-row three"><label>City / District *<input name="city" maxlength="60" value="${m(r.city)}"></label><label>PIN code<input name="pincode" inputmode="numeric" maxlength="6" value="${m(r.pincode)}"></label>
+          <label>Marks<input name="marks" maxlength="20" value="${m(r.marks)}" placeholder="e.g. 78% or 8.2 CGPA"></label></div>
+        <label>School / college<input name="school" maxlength="120" value="${m(r.school)}"></label>
+        ${!adm ? '<p class="small muted">🔒 Saved numbers and email are hidden for privacy. Leave them empty to keep them; type a new value to replace them.</p>' : ''}
+        <p class="ld-err" data-msg hidden></p>
+        <div class="sp-row">${r.profile_updated_at ? `<small class="muted">Last edited by ${esc(r.profile_updated_by || '—')} · ${fmt(r.profile_updated_at)}</small>` : '<span></span>'}<button class="btn primary" type="submit">💾 Save details</button></div></form>`;
+    const f = $('#spEdit form');
+    f.querySelectorAll('[inputmode=numeric]').forEach((i) => i.addEventListener('input', () => { i.value = i.value.replace(/[^\d+]/g, ''); }));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); f.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));
+      const body = {}; for (const el of f.elements) if (el.name && !el.disabled) { if (!adm && ['alt_mobile', 'email', 'guardian_mobile'].includes(el.name) && !el.value.trim()) continue; body[el.name] = el.value; }
+      const msg = $('[data-msg]', f), btn = f.querySelector('[type=submit]'); msg.hidden = true; btn.disabled = true;
+      const j = await api(`/api/student/${S.row.id}/profile`, { method: 'PATCH', body: JSON.stringify(body) });
+      btn.disabled = false;
+      if (!j.ok) { msg.hidden = false; msg.innerHTML = '⚠ ' + esc(j.error || 'Could not save') + (j.fields ? '<ul>' + Object.values(j.fields).map((v) => `<li>${esc(v)}</li>`).join('') + '</ul>' : ''); Object.keys(j.fields || {}).forEach((k) => { if (f.elements[k]) f.elements[k].classList.add('bad'); }); return; }
+      toast(j.unchanged ? 'Nothing changed' : '✅ Details saved'); showPane(null); reload();
+    });
+  }
+  function renderAlt() {
+    const r = S.row, el = $('#spAlt'), items = [];
+    if (r.alt_mobile) items.push(['alt', '📱 Alternate', r.alt_mobile]);
+    if (r.guardian_mobile) items.push(['guardian', `👪 ${r.guardian_name ? esc(r.guardian_name) : 'Parent'}`, r.guardian_mobile]);
+    const info = [r.address && '🏠 ' + esc(r.address) + (r.pincode ? ' – ' + esc(r.pincode) : ''), r.school && '🏫 ' + esc(r.school), r.marks && '📊 ' + esc(r.marks)].filter(Boolean);
+    el.hidden = !items.length && !info.length;
+    el.innerHTML = items.map(([w, l, n]) => `<span class="sp-altn"><span>${l}: ${S.me.role === 'admin' ? '+91 ' + esc(n) : '🔒 +91 ' + esc(n)}</span><button class="btn xs call" data-act="dial-x" data-which="${w}" type="button" ${S.canDial ? '' : 'disabled'}>📞 Call</button><button class="btn xs wa" data-act="dial-xwa" data-which="${w}" type="button" ${S.canDial ? '' : 'disabled'}>📲</button></span>`).join('')
+      + (info.length ? `<div class="sp-info small">${info.join(' · ')}</div>` : '');
+  }
+
+  // ---------- 🎙 call recordings ----------
+  const EXT = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/opus', webm: 'audio/webm', amr: 'audio/amr', '3gp': 'audio/3gpp', flac: 'audio/flac', mp4: 'audio/mp4' };
+  let REC = null;
+  function renderRecPane() {
+    const can = !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    $('#spRec').innerHTML = `<b>🎙 Save a call recording</b> <span class="small muted">Optional. Upload the recording from your phone's call recorder, or record here from this device's microphone (put the call on speaker).</span>
+      <div class="sp-recgrid"><label class="drop sp-recdrop"><input type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.amr,.3gp,.opus" hidden data-recfile><span class="drop-ic">🎧</span><b>Upload a recording</b><small>MP3, M4A, AAC, WAV, OGG, AMR, 3GP · max 15 MB</small><span class="drop-name" data-recname></span></label>
+        <div class="sp-recbox"><button class="btn ${can ? 'primary' : 'ghost'}" type="button" data-recbtn ${can ? '' : 'disabled title="This browser cannot record"'}>⏺ Record now</button><span class="sp-rectime" data-rectime>00:00</span><small class="muted">${can ? 'Tap to start, tap again to stop.' : 'Recording is not supported in this browser — upload a file instead.'}</small></div></div>
+      <label class="lab">Note <small class="muted">(optional)</small><input data-recnote maxlength="200" placeholder="e.g. Father asked about hostel fees"></label>
+      <p class="small muted">⚖️ Tell the student and parent that the call is being recorded. Recordings are stored encrypted and only you and the admin can delete them.</p>
+      <div class="sp-row"><span class="small muted" data-recstate></span><button class="btn primary" type="button" data-recsave disabled>⬆ Save recording</button></div>`;
+    const p = $('#spRec'), inp = p.querySelector('[data-recfile]');
+    let blob = null, name = '', dur = 0;
+    const ready = (b, n, d) => { blob = b; name = n; dur = d || 0; p.querySelector('[data-recsave]').disabled = !b; p.querySelector('[data-recstate]').textContent = b ? `Ready: ${n} (${size(b.size)})` : ''; };
+    inp.addEventListener('change', () => { const f = inp.files[0]; if (!f) return; if (f.size > 15 * 1048576) { toast('The recording is larger than 15 MB.'); inp.value = ''; return; } p.querySelector('[data-recname]').textContent = '✓ ' + f.name; p.querySelector('.sp-recdrop').classList.add('has'); ready(f, f.name); });
+    p.querySelector('[data-recbtn]').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      if (REC) { stopRec(); return; }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+        const mr = new MediaRecorder(stream, type ? { mimeType: type } : {}), chunks = [], t0 = Date.now();
+        REC = { mr, stream, timer: setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); p.querySelector('[data-rectime]').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; if (s >= 1800) stopRec(); }, 500) };
+        mr.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+        mr.onstop = () => { const mt = (mr.mimeType || 'audio/webm').split(';')[0]; const b = new Blob(chunks, { type: mt }); if (REC && REC.discard) return; ready(b, `call-${S.row.ref_no}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.${mt.includes('ogg') ? 'ogg' : mt.includes('mp4') ? 'm4a' : 'webm'}`, Math.round((Date.now() - t0) / 1000)); };
+        mr.start(1000); btn.textContent = '⏹ Stop'; btn.classList.add('recording');
+      } catch { toast('Microphone permission was denied. Allow the microphone, or upload a file.'); }
+    });
+    p.querySelector('[data-recsave]').addEventListener('click', async (e) => {
+      if (!blob) return; const btn = e.currentTarget; btn.disabled = true; btn.textContent = '⏳ Uploading…';
+      const ext = (name.split('.').pop() || '').toLowerCase(), type = (blob.type || EXT[ext] || '').split(';')[0];
+      const q = new URLSearchParams({ name, duration: dur || '', note: p.querySelector('[data-recnote]').value });
+      const r = await fetch(`${B()}/api/student/${S.row.id}/recordings?${q}`, { method: 'POST', body: blob, headers: { 'Content-Type': type || 'application/octet-stream', 'X-Requested-With': 'fetch' } });
+      const j = await r.json().catch(() => ({}));
+      btn.textContent = '⬆ Save recording';
+      if (!r.ok) { btn.disabled = false; toast(j.error || 'Could not save the recording'); return; }
+      toast('✅ Recording saved'); showPane(null); reload();
+    });
+  }
+  function stopRec(discard) {
+    if (!REC) return; const r = REC; if (discard) r.discard = true;
+    clearInterval(r.timer); try { r.mr.state !== 'inactive' && r.mr.stop(); } catch { /* ignore */ } r.stream.getTracks().forEach((t) => t.stop());
+    const b = document.querySelector('[data-recbtn]'); if (b) { b.textContent = '⏺ Record again'; b.classList.remove('recording'); }
+    REC = null;
+  }
+  const size = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+  const dur = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '');
+  function renderRecs() {
+    const list = S.recordings || [], el = $('#spRecs');
+    el.hidden = !list.length;
+    el.innerHTML = list.length ? `<b class="small">🎙 Call recordings (${list.length})</b>` + list.map((x) => `<div class="sp-recitem"><div class="sp-recmeta"><b>${esc(x.name)}</b><small class="muted">${esc(x.user_name || '')} · ${fmt(x.at)} · ${size(x.size)}${x.duration ? ' · ' + dur(x.duration) : ''}${x.note ? ' · ' + esc(x.note) : ''}</small></div>
+      <audio controls preload="none" src="${B()}/api/student/${S.row.id}/recordings/${x.id}"></audio>
+      <div class="sp-recbtns"><a class="btn xs ghost" href="${B()}/api/student/${S.row.id}/recordings/${x.id}?dl=1">⬇</a>${x.mine ? `<button class="btn xs ghost danger" data-act="recdel" data-rid="${x.id}" type="button" aria-label="Delete recording">🗑</button>` : ''}</div></div>`).join('') : '';
+  }
   async function onClick(e) {
-    if (e.target.matches('[data-close]') || e.target === $('#spModal')) { $('#spModal').hidden = true; if (OPTS.onClose) OPTS.onClose(); return; }
+    if (e.target.matches('[data-close]') || e.target === $('#spModal')) { stopRec(true); $('#spModal').hidden = true; if (OPTS.onClose) OPTS.onClose(); return; }
     const act = e.target.closest('[data-act]'); if (act) {
       const a = act.dataset.act;
       if (a === 'whatsapp' || a === 'email') {
@@ -150,6 +253,10 @@
         return;
       }
       if (a === 'note') { showPane('spNote'); $('#spNoteTxt').focus(); return; }
+      if (a === 'edit') { renderEdit(); showPane('spEdit'); return; }
+      if (a === 'rec') { renderRecPane(); showPane('spRec'); return; }
+      if (a === 'dial-x' || a === 'dial-xwa') return dial(a === 'dial-xwa' ? 'whatsapp' : 'phone', act.dataset.which);
+      if (a === 'recdel') { if (!confirm('Delete this recording? It cannot be undone.')) return; const j = await api(`/api/student/${S.row.id}/recordings/${act.dataset.rid}`, { method: 'DELETE' }); toast(j.ok ? 'Recording deleted' : j.error || 'Could not delete'); if (j.ok) reload(); return; }
       if (a === 'dial-phone') return dial('phone');
       if (a === 'dial-wa') return dial('whatsapp');
       if (a === 'log') return openCallLog('call');
@@ -215,7 +322,7 @@
       ${a.link && a.status !== 'Cancelled' ? `<div class="appc-l"><input readonly value="${esc(a.link)}"><button class="btn xs ghost" data-act="copy" data-link="${esc(a.link)}" type="button">🔗 Copy</button><button class="btn xs wa" data-act="form-wa" type="button">💬 WhatsApp</button><button class="btn xs ghost" data-act="form-mail" type="button">✉️ Email</button><a class="btn xs ghost" href="${esc(a.link)}" target="_blank" rel="noopener">↗ Open</a></div>` : ''}
     </div>`).join('') : '';
   }
-  const ICON = { created: '🆕', status: '🔄', assign: '👥', call: '📞', whatsapp: '💬', email: '✉️', form: '🎓', payment: '💳', merge: '👯', note: '📝', ai: '🤖' };
+  const ICON = { edit: '✏️', recording: '🎙', created: '🆕', status: '🔄', assign: '👥', call: '📞', whatsapp: '💬', email: '✉️', form: '🎓', payment: '💳', merge: '👯', note: '📝', ai: '🤖' };
   function renderTimeline() {
     const items = [...S.events.map((e) => ({ at: e.at, icon: ICON[e.kind] || '•', who: e.actor, text: e.text, kind: e.kind })),
       ...S.calls.map((c) => ({ at: c.at, icon: c.channel === 'ai' ? '🤖' : c.channel === 'whatsapp' ? '💬' : '📞', who: c.user_name, text: `<b>${esc(c.outcome)}</b>${c.feedback ? ' — ' + esc(c.feedback) : ''}${c.next_action_date ? ` <span class="muted">· next ${esc(c.next_action_date)}</span>` : ''}`, html: true, kind: 'callrec' }))]
@@ -237,12 +344,12 @@
   }
   async function reload() {
     const j = await api(`/api/student/${S.row.id}`); if (!j.row) return toast(j.error || 'Not found');
-    S = j; renderHead(); renderNext(); renderApps(); renderTimeline(); if (OPTS.onChange) OPTS.onChange(j.row);
+    S = j; renderHead(); renderNext(); renderAlt(); renderApps(); renderRecs(); renderTimeline(); if (OPTS.onChange) OPTS.onChange(j.row);
   }
   async function open(id, opts = {}) {
     shell(); OPTS = opts; showPane(null);
     const j = await api(`/api/student/${id}`); if (!j.row) return toast(j.error || 'Not found');
-    S = j; renderHead(); renderNext(); renderApps(); renderTimeline(); $('#spModal').hidden = false;
+    S = j; renderHead(); renderNext(); renderAlt(); renderApps(); renderRecs(); renderTimeline(); $('#spModal').hidden = false;
     $('#spModal').querySelectorAll('[data-act=dial-phone],[data-act=dial-wa]').forEach((b) => { b.disabled = !S.canDial; b.title = S.canDial ? b.title : 'Only for students assigned to you for calling'; });
     if (opts.pane === 'form') { showPane('spForm'); renderForm(); }
   }

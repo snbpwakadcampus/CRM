@@ -2,7 +2,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const inr = (n) => '₹' + Number(n || 0).toLocaleString('en-IN');
-  const TOKEN = location.pathname.split('/')[2] || '';
+  const TOKEN = (location.pathname.split('/apply/')[1] || '').split('/')[0]; // works on /apply/<token> and /c/<college>/apply/<token>
   const API = `/api/apply/${encodeURIComponent(TOKEN)}`;
   const call = (url, opts = {}) => fetch(url, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }));
   const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); };
@@ -11,7 +11,7 @@
   // ---------- load ----------
   async function load() {
     const j = await call(API);
-    if (!j.app) { $('#err').hidden = false; $('#err').innerHTML = `<h2>⚠ ${esc(j.error || 'This link is not valid.')}</h2><p class="muted">Please contact the Yash InfoTech admission office.</p>`; return; }
+    if (!j.app) { $('#err').hidden = false; $('#err').innerHTML = `<h2>⚠ ${esc(j.error || 'This link is not valid.')}</h2><p class="muted">Please contact the admission office.</p>`; return; }
     ST = j; D = { ...(j.data || {}) }; SECS = j.schema.sections;
     $('#hero').hidden = false;
     $('#hi').textContent = `Hello ${j.student.name ? j.student.name.split(' ')[0] : ''} 👋`;
@@ -52,6 +52,7 @@
     if (f.type === 'select') ctl = `<select id="${id}" data-k="${f.k}"><option value="">Choose…</option>${f.options.map((o) => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     else if (f.type === 'programme') ctl = `<select id="${id}" data-k="${f.k}"><option value="">Choose programme…</option>${progOpts()}</select>`;
     else if (f.type === 'branch') { const b = branchList(); ctl = `<select id="${id}" data-k="${f.k}" ${b ? '' : 'disabled'}>${b ? '<option value="">Choose…</option>' + b.map((x) => `<option ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('') : '<option value="">— not needed —</option>'}</select>`; }
+    else if (f.long) ctl = `<textarea id="${id}" data-k="${f.k}" rows="3" maxlength="${f.max || 600}">${esc(v)}</textarea>`;
     else {
       const t = { email: 'email', date: 'date', tel: 'tel', pin: 'text', aadhaar: 'text', marks: 'text' }[f.type] || 'text';
       const im = { tel: 'numeric', pin: 'numeric', aadhaar: 'numeric', marks: 'decimal' }[f.type];

@@ -23,7 +23,7 @@
     ]],
   };
   const STAGES = ['New', 'Contacted', 'Interested', 'Counselling Done', 'Form Sent', 'Applied', 'Admitted'];
-  let role = location.pathname.startsWith('/admin') ? 'admin' : 'counsellor';
+  let role = /^(\/c\/[^/]+)?\/admin/.test(location.pathname) ? 'admin' : 'counsellor';
   const detect = () => { const c = document.getElementById('callSec'); if (c && !c.hidden) role = 'caller'; return role; };
   const html = `<button class="help-fab" id="helpFab" type="button" aria-label="Help">❓ <span>Help</span></button>
     <div class="modal" id="helpModal" hidden><div class="modal-box wide help-box">

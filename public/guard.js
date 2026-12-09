@@ -7,7 +7,7 @@
   const isField = (el) => el && (el.closest('input, textarea, select, [contenteditable="true"]'));
   // copying is allowed only inside a box the person is typing in — never from read-only boxes that show data
   const isEditable = (el) => { const f = isField(el); return !!f && !f.readOnly && !f.disabled && !(f.closest && f.closest('.appc-l, .copyrow')); };
-  const page = location.pathname.startsWith('/team') ? 'counsellor workspace' : 'admin dashboard';
+  const page = /^(\/c\/[^/]+)?\/team/.test(location.pathname) ? 'counsellor workspace' : 'admin dashboard';
   let ME = null, lastReport = {}, osKeyAt = 0;
 
   function toast(msg) {

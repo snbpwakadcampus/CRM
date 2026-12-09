@@ -28,3 +28,15 @@ f.addEventListener('submit', async (e) => {
   } catch { err.textContent = 'Network error'; }
   btn.disabled = false;
 });
+
+// forgot password → emailed one-time link
+(() => {
+  const ff = document.getElementById('forgotForm'), lf = document.getElementById('loginForm');
+  if (!ff) return;
+  document.getElementById('forgotBtn').addEventListener('click', () => { lf.hidden = true; ff.hidden = false; ff.who.value = lf.username.value; ff.who.focus(); });
+  document.getElementById('forgotBack').addEventListener('click', () => { ff.hidden = true; lf.hidden = false; });
+  ff.addEventListener('submit', async (e) => {
+    e.preventDefault(); const m = document.getElementById('forgotMsg'); m.textContent = 'Sending…';
+    try { const j = await post('/api/auth/forgot', { who: ff.who.value.trim() }); m.textContent = j.message || j.error || 'Done.'; } catch { m.textContent = 'Network error'; }
+  });
+})();

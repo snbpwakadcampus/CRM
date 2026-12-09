@@ -2,7 +2,7 @@
 (function () {
   var m = document.querySelector('meta[name="t-base"]'); var B = m ? m.content : '';
   window.__b = B; if (!B) return;
-  var STATIC = /^\/(style\.css|app\.js|admin\.css|guard\.js|panel\.js|help\.js|login\.js|apply\.js|apply\.css|tenant-shim\.js|yash-logo\.png|yash-mark\.png|api-keys\.js|deb-tab\.js|cancel-tab\.js|refund\.js|refund\.css|platform\.css|chat\.css|chat\.js|protect\.js|favicon|fonts\/)/;
+  var STATIC = /^\/(style\.css|app\.js|admin\.css|guard\.js|panel\.js|help\.js|login\.js|apply\.js|apply\.css|tenant-shim\.js|yash-logo\.png|yash-mark\.png|api-keys\.js|deb-tab\.js|cancel-tab\.js|setpass\.js|formbuilder\.js|refund\.js|refund\.css|platform\.css|chat\.css|chat\.js|protect\.js|leads\.js|favicon|fonts\/)/;
   var fix = function (u) { return typeof u === 'string' && u.charAt(0) === '/' && u.charAt(1) !== '/' && u.indexOf(B + '/') !== 0 && u !== B && u !== '/platform' && !STATIC.test(u) ? B + u : u; };
   window.__u = fix;
   var f = window.fetch; window.fetch = function (u, o) { return f.call(this, fix(u), o); };

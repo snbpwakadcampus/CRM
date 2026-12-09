@@ -94,11 +94,12 @@
           <div><b>${s.retained}</b><small>💚 Saved by counselling</small></div><div><b>${s.open}</b><small>⏳ In process${s.overdue ? ` · <i>${s.overdue} overdue</i>` : ''}</small></div>
           <div><b>${inr(s.refundPending)}</b><small>💸 Refund pending</small></div><div><b>${inr(s.refunded)}</b><small>✅ Refunded</small></div>
         </div>
-        <div><div class="cx-stack" title="Confirmed vs cancelled"><span class="a" style="width:${pc(s.admitted)}%"></span><span class="c" style="width:${pc(s.cancelled)}%"></span></div>
+        <div><div class="cx-stack" title="Confirmed vs cancelled"><span class="a" data-w="${pc(s.admitted)}"></span><span class="c" data-w="${pc(s.cancelled)}"></span></div>
           <p class="cx-leg"><i class="a"></i> Confirmed ${s.admitted} <i class="c"></i> Cancelled ${s.cancelled} · cancellation rate <b>${s.cancelRate}%</b> · retention <b>${s.retentionRate == null ? '—' : s.retentionRate + '%'}</b></p>
-          <div class="cx-reasons">${reasons.map(([r, n]) => `<div><span>${esc(r)}</span><i style="width:${Math.round((n / rmax) * 100)}%"></i><b>${n}</b></div>`).join('') || '<p class="muted small">No cancellation requests yet 🎉</p>'}</div></div>
+          <div class="cx-reasons">${reasons.map(([r, n]) => `<div><span>${esc(r)}</span><i data-w="${Math.round((n / rmax) * 100)}"></i><b>${n}</b></div>`).join('') || '<p class="muted small">No cancellation requests yet 🎉</p>'}</div></div>
         <div class="cx-attn"><b class="small">⚡ Needs attention</b>${attention.map(([i, t, id]) => `<button type="button" data-open="${id}">${i} ${esc(t)}</button>`).join('') || '<p class="muted small">All clear — nothing waiting.</p>'}</div>
       </div></article>`;
+    box.querySelectorAll('[data-w]').forEach((e) => e.style.setProperty('width', e.dataset.w + '%')); // CSSOM is allowed by the strict CSP
   }
 
   // ---------- modal helpers ----------

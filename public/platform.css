@@ -19,8 +19,8 @@
 .pf-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
 .pf-head h2{margin:0;font-family:Fraunces,serif;color:var(--navy);font-size:22px}
 .pf-search{border:1px solid var(--line);border-radius:12px;padding:9px 12px;font:inherit;min-width:220px}
-.pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px}
-.pf-card{background:#fff;border:1px solid #edf0f6;border-radius:18px;padding:16px;display:grid;gap:10px;box-shadow:0 14px 30px -24px rgba(11,31,75,.55);transition:transform .15s}
+.pf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:16px}
+.pf-card{background:#fff;border:1px solid #edf0f6;border-radius:18px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:10px;box-shadow:0 14px 30px -24px rgba(11,31,75,.55);transition:transform .15s}
 .pf-card:hover{transform:translateY(-2px)}
 .pf-card.off{opacity:.65;background:#f8fafc}
 .pf-c-top{display:flex;gap:12px;align-items:center}
@@ -85,3 +85,11 @@
 .pf-tc input{width:auto!important;margin-top:3px}.pf-tc b{display:block;color:var(--navy);font-size:14px}.pf-tc small{color:var(--muted);font-size:12px;line-height:1.4}
 .pf-tc:has(input:checked){border-color:var(--orange);background:#fff7ed}
 .pf-ol{display:inline-block;margin-top:3px;font-size:11px;font-weight:700;color:#6d28d9;background:#ede9fe;border-radius:12px;padding:2px 8px}
+
+/* card fit: nothing spills out of a card at any width */
+.pf-c-top{min-width:0}.pf-c-name b{overflow-wrap:anywhere}
+.pf-c-stats{grid-template-columns:repeat(4,minmax(0,1fr))}.pf-c-stats small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pf-c-link{min-width:0}.pf-c-link .btn{flex:none}
+.pf-c-meta{overflow-wrap:anywhere}
+@media (max-width:420px){.pf-c-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-head{flex-wrap:wrap}.pf-search{min-width:0;width:100%}}
+@media (max-width:560px){.pf-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-kpi{grid-template-columns:1fr;padding:12px}.pf-kpi span{grid-row:auto;font-size:22px}.pf-main{padding:12px 12px 50px}}
