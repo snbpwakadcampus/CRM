@@ -40,23 +40,26 @@
   const form = $('#enquiryForm'), coursesEl = $('#courses'), progsEl = $('#progs'), seg = $('.seg');
   const mobileEl = $('#mobile');
 
+  let BASE_CONTACTS = [], MY_CONTACT = null; // MY_CONTACT = the counsellor whose personal QR/link was opened: shown first
   fetch('/api/config').then((r) => r.json()).then((c) => {
     if (c.levels) LEVELS = c.levels;
     if (c.academicYear) $('#ay').textContent = c.academicYear;
     if (typeof c.otpRequired === 'boolean') OTP_REQUIRED = c.otpRequired;
-    if (Array.isArray(c.contacts) && c.contacts.length) renderContacts(c.contacts);
+    if (Array.isArray(c.contacts) && c.contacts.length) { BASE_CONTACTS = c.contacts; renderContacts(BASE_CONTACTS); }
     if (Array.isArray(c.cities)) $('#cityList').innerHTML = c.cities.map((x) => `<option value="${x.replace(/"/g, '')}">`).join('');
     renderProgs(); refreshVerifyUi();
   }).catch(() => {});
 
   if (REF) {
-    $('#qrImg').src = '/qr.svg?ref=' + encodeURIComponent(REF);
+    $('#qrImg').src = (window.__b || '') + '/qr.svg?ref=' + encodeURIComponent(REF);
     $('#qrPoster').href = (window.__b || '') + '/qr-poster.pdf?ref=' + encodeURIComponent(REF);
     fetch('/api/ref?u=' + encodeURIComponent(REF)).then((r) => r.json()).then((j) => {
       if (j.name) { const c = $('#refChip'); c.textContent = `🤝 Your counsellor: ${j.name}`; c.hidden = false; }
+      if (j.name && /\d{10}/.test(String(j.phone || '').replace(/\D/g, '').slice(-10))) { MY_CONTACT = { name: j.name, phone: j.phone }; renderContacts(BASE_CONTACTS); }
     }).catch(() => {});
   }
   function renderContacts(list) {
+    if (MY_CONTACT) { const mp = String(MY_CONTACT.phone).replace(/\D/g, '').slice(-10); list = [MY_CONTACT].concat((list || []).filter((c) => String(c.phone).replace(/\D/g, '').slice(-10) !== mp)); }
     const ini = (n) => n.replace(/^(Dr|Mrs|Mr|Ms|Prof)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
     const html = list.map((c) => {
       const p = String(c.phone).replace(/\D/g, '').slice(-10), nice = `+91 ${p.slice(0, 5)} ${p.slice(5)}`;
