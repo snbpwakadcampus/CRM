@@ -59,7 +59,12 @@
     }).catch(() => {});
   }
   function renderContacts(list) {
-    if (MY_CONTACT) { const mp = String(MY_CONTACT.phone).replace(/\D/g, '').slice(-10); list = [MY_CONTACT].concat((list || []).filter((c) => String(c.phone).replace(/\D/g, '').slice(-10) !== mp)); }
+    if (MY_CONTACT) {
+      list = [MY_CONTACT]; // a counsellor's own link/QR shows only that counsellor
+      const mp = String(MY_CONTACT.phone).replace(/\D/g, '').slice(-10);
+      const a = document.querySelector('.hero-foot span a[href^="tel:"]');
+      if (a) { a.href = `tel:+91${mp}`; a.textContent = `+91 ${mp.slice(0, 5)} ${mp.slice(5)}`; const sp = a.parentElement; if (sp && sp.firstChild && sp.firstChild.nodeType === 3) sp.firstChild.textContent = `📞 ${MY_CONTACT.name}: `; }
+    }
     const ini = (n) => n.replace(/^(Dr|Mrs|Mr|Ms|Prof)\.?\s+/i, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
     const html = list.map((c) => {
       const p = String(c.phone).replace(/\D/g, '').slice(-10), nice = `+91 ${p.slice(0, 5)} ${p.slice(5)}`;
