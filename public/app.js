@@ -35,8 +35,8 @@
   // QR attribution: ?src=qr (scanned a poster) and ?ref=<counsellor username> (personal QR); kept for this visit
   const QS = new URLSearchParams(location.search);
   const ss = (k, v) => { try { if (v !== undefined) sessionStorage.setItem(k, v); return sessionStorage.getItem(k) || ''; } catch { return v || ''; } };
-  const REF = ss('yit_ref', QS.get('ref') ? QS.get('ref').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30) : undefined);
-  const SRC = ss('yit_src', QS.get('src') === 'qr' ? 'qr' : undefined);
+  const REF = ss('yit_ref' + (window.__b || ''), QS.get('ref') ? QS.get('ref').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 30) : undefined);
+  const SRC = ss('yit_src' + (window.__b || ''), QS.get('src') === 'qr' ? 'qr' : undefined);
   const form = $('#enquiryForm'), coursesEl = $('#courses'), progsEl = $('#progs'), seg = $('.seg');
   const mobileEl = $('#mobile');
 
