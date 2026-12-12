@@ -34,7 +34,7 @@ function install(app, express) {
       const f = path.join(__dirname, 'public', path.normalize(req.path).replace(/^(\.\.[/\\])+/, ''));
       if (f.startsWith(path.join(__dirname, 'public')) && MIN.has(f)) {
         await ready;
-        res.type('application/javascript; charset=utf-8'); res.set('Cache-Control', 'public, max-age=86400'); res.set('X-Content-Type-Options', 'nosniff');
+        res.type('application/javascript; charset=utf-8'); res.set('Cache-Control', 'no-cache'); res.set('X-Content-Type-Options', 'nosniff');
         return res.send(MIN.get(f));
       }
     }
