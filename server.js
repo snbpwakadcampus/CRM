@@ -284,7 +284,7 @@ function formUrl(req, ref) {
 }
 app.get('/qr.svg', async (req, res) => {
   const svg = await QRCode.toString(formUrl(req, refSlug(req.query.ref)), { type: 'svg', errorCorrectionLevel: 'M', margin: 1, color: { dark: '#0B1F4B', light: '#FFFFFF' } });
-  res.type('image/svg+xml').set('Cache-Control', 'public, max-age=3600').send(svg);
+  res.type('image/svg+xml').set('Cache-Control', 'private, no-cache').send(svg);
 });
 // Name of the counsellor behind a personal QR (only active accounts, only the display name)
 app.get('/api/ref', async (req, res) => {
@@ -300,7 +300,7 @@ app.get('/qr-poster.pdf', async (req, res) => {
   const png = await QRCode.toBuffer(url, { errorCorrectionLevel: 'M', margin: 1, width: 900, color: { dark: '#0B1F4B', light: '#FFFFFF' } });
   const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: tenant.brand('Yash InfoTech Admission Enquiry - Scan QR'), Author: tenant.brand('Yash InfoTech Admission Desk') } });
   res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="YashInfoTech_Admission_QR_Poster${owner ? '_' + ref : ''}.pdf"`);
+  res.setHeader('Content-Disposition', `inline; filename="${(T() ? String(tenant.cur().short || tenant.cur().name || 'College') : 'YashInfoTech').replace(/[^A-Za-z0-9]+/g, '') || 'College'}_Admission_QR_Poster${owner ? '_' + ref : ''}.pdf"`);
   doc.pipe(res);
   const W = doc.page.width, H = doc.page.height, NAVY = '#0B1F4B', ORANGE = '#F08A24';
   doc.rect(0, 0, W, 200).fill(NAVY);
@@ -340,7 +340,7 @@ app.get('/qr-poster.pdf', async (req, res) => {
   doc.rect(0, H - 96, W, 4).fill(ORANGE);
   doc.fillColor('#FFD8A8').font('Helvetica-Bold').fontSize(11).text('For further connection & queries', 0, H - 78, { width: W, align: 'center' });
   doc.fillColor('#FFFFFF').font('Helvetica').fontSize(12).text(CONTACTS().map((c) => `${c.name}  ${c.phone.slice(0, 5)} ${c.phone.slice(5)}`).join('     |     '), 0, H - 58, { width: W, align: 'center' });
-  doc.fillColor('#CBD5F5').fontSize(9).text('Pune, Maharashtra', 0, H - 34, { width: W, align: 'center' });
+  doc.fillColor('#CBD5F5').fontSize(9).text(T() ? [tc.city, 'Maharashtra'].filter(Boolean).join(', ') : 'Pune, Maharashtra', 0, H - 34, { width: W, align: 'center' });
   doc.end();
 });
 
