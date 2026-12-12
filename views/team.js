@@ -260,7 +260,7 @@
     $('#fStatus').insertAdjacentHTML('beforeend', STATUSES.map((s) => `<option>${esc(s)}</option>`).join(''));
     // personal QR
     const link = `${location.origin}${window.__b || ''}/?src=qr&ref=${encodeURIComponent(ME.username)}`;
-    $('#myQr').src = '/qr.svg?ref=' + encodeURIComponent(ME.username);
+    $('#myQr').src = (window.__b || '') + '/qr.svg?ref=' + encodeURIComponent(ME.username) + '&v=' + Date.now().toString(36);
     $('#myPoster').href = (window.__b || '') + '/qr-poster.pdf?ref=' + encodeURIComponent(ME.username);
     $('#myLink').textContent = link;
     $('#waShare').href = 'https://wa.me/?text=' + encodeURIComponent(`Admissions 2027-28 at Yash InfoTech, Pune. Enquire in 30 seconds: ${link}`);
