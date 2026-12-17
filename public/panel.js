@@ -155,6 +155,8 @@
         <div class="tf-row"><label>Parent / guardian name<input name="guardian_name" maxlength="80" value="${m(r.guardian_name)}"></label>
           <label>Parent mobile<input name="guardian_mobile" inputmode="numeric" maxlength="13" ${masked(r.guardian_mobile)}></label></div>
         <label>Address<textarea name="address" rows="2" maxlength="300">${m(r.address)}</textarea></label>
+        <div class="tf-row three"><label>Level<select name="level">${['UG', 'PG'].filter((lv) => (S.levels || {})[lv] && S.levels[lv].length).map((lv) => `<option ${r.level === lv ? 'selected' : ''}>${lv}</option>`).join('')}</select></label>
+          <label>Programme<select name="programme"></select></label><label>Branch<select name="branch"></select></label></div>
         <div class="tf-row three"><label>City / District *<input name="city" maxlength="60" value="${m(r.city)}"></label><label>PIN code<input name="pincode" inputmode="numeric" maxlength="6" value="${m(r.pincode)}"></label>
           <label>Marks<input name="marks" maxlength="20" value="${m(r.marks)}" placeholder="e.g. 78% or 8.2 CGPA"></label></div>
         <label>School / college<input name="school" maxlength="120" value="${m(r.school)}"></label>
@@ -162,6 +164,12 @@
         <p class="ld-err" data-msg hidden></p>
         <div class="sp-row">${r.profile_updated_at ? `<small class="muted">Last edited by ${esc(r.profile_updated_by || '—')} · ${fmt(r.profile_updated_at)}</small>` : '<span></span>'}<button class="btn primary" type="submit">💾 Save details</button></div></form>`;
     const f = $('#spEdit form');
+    // programme can be corrected here; branch list follows the programme ("All" or a single option is picked automatically)
+    const L = S.levels || {}, opt = (v, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(v || '—')}</option>`;
+    const fillBranch = (keep) => { const p = (L[f.elements.level.value] || []).find((x) => x.name === f.elements.programme.value); const bs = p ? p.branches : [];
+      f.elements.branch.innerHTML = bs.length ? bs.map((b) => opt(b, keep)).join('') : opt('', ''); f.elements.branch.disabled = !bs.length; };
+    const fillProg = (keep, keepB) => { const ps = L[f.elements.level.value] || []; f.elements.programme.innerHTML = ps.map((p) => opt(p.name, keep)).join(''); fillBranch(keepB); };
+    if (f.elements.level) { fillProg(r.programme, r.branch); f.elements.level.addEventListener('change', () => fillProg('', '')); f.elements.programme.addEventListener('change', () => fillBranch('')); }
     f.querySelectorAll('[inputmode=numeric]').forEach((i) => i.addEventListener('input', () => { i.value = i.value.replace(/[^\d+]/g, ''); }));
     f.addEventListener('submit', async (e) => {
       e.preventDefault(); f.querySelectorAll('.bad').forEach((x) => x.classList.remove('bad'));

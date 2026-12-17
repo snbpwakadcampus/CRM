@@ -194,12 +194,12 @@ async function findContactClash({ mobile, alt, email } = {}, exceptId = 0) {
 }
 // Save extra profile details (only the keys given). Personal values are encrypted.
 async function updateProfile(id, f, by) {
-  const ENC = ['student_name', 'email', 'alt_mobile', 'guardian_name', 'guardian_mobile', 'address', 'school'], PLAIN = ['city', 'region', 'pincode', 'marks'];
+  const ENC = ['student_name', 'email', 'alt_mobile', 'guardian_name', 'guardian_mobile', 'address', 'school'], PLAIN = ['city', 'region', 'pincode', 'marks', 'level', 'programme', 'branch', 'course', 'programme_group'];
   const now = new Date().toISOString();
   for (const [k, v] of Object.entries(f)) {
     if (v === undefined) continue;
     if (ENC.includes(k)) await run(`UPDATE enquiries SET ${k} = $1 WHERE id = $2`, [v ? sec.encrypt(v) : null, id]);
-    else if (PLAIN.includes(k)) await run(`UPDATE enquiries SET ${k} = $1 WHERE id = $2`, [v || null, id]);
+    else if (PLAIN.includes(k)) await run(`UPDATE enquiries SET ${k} = $1 WHERE id = $2`, [k === 'branch' ? (v || '') : (v || null), id]);
     else if (k === 'mobile') await run('UPDATE enquiries SET mobile = $1, mobile_hash = $2 WHERE id = $3', [sec.encrypt(v), sec.blind(v), id]);
     if (k === 'email') await run('UPDATE enquiries SET email_hash = $1 WHERE id = $2', [v ? sec.blind(v) : '-', id]);
     if (k === 'alt_mobile') await run('UPDATE enquiries SET alt_hash = $1 WHERE id = $2', [v ? sec.blind(v) : null, id]);
@@ -434,11 +434,20 @@ async function mergeInto(keepId, dropId) {
 }
 
 // ---------- multi-college: one PostgreSQL database per college ----------
+// Database connection is encrypted AND the server's certificate is checked (stops anyone in the middle reading student data).
+// PGSSL=disable → local database without SSL;  PGSSL=no-verify → encrypted but certificate not checked (only for a self-signed server).
+function PG_SSL() {
+  const m = (process.env.PGSSL || '').toLowerCase();
+  if (m === 'disable') return false;
+  if (m === 'no-verify') return { rejectUnauthorized: false };
+  return { rejectUnauthorized: true };
+}
+
 function makePool(dbName, max) {
   const { Pool } = require('pg');
   let cs = process.env.DATABASE_URL;
   if (dbName) { const u = new URL(cs); u.pathname = '/' + dbName; cs = u.toString(); }
-  return new Pool({ connectionString: cs, max: max || (dbName ? 3 : 10), idleTimeoutMillis: 30000, ssl: process.env.PGSSL === 'disable' ? false : { rejectUnauthorized: false } });
+  return new Pool({ connectionString: cs, max: max || (dbName ? 3 : 10), idleTimeoutMillis: 30000, ssl: PG_SSL() });
 }
 async function createDatabase(dbName) {
   if (!/^crm_[a-z0-9_]{2,40}$/.test(dbName)) throw new Error('bad database name');

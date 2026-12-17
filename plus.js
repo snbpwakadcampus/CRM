@@ -29,7 +29,7 @@ module.exports = function plus(app, C) {
     if (u.role === 'admin') return true;
     if (row.caller_id === u.id && (await db.getSetting('assigned_calling', true))) return true;
     if (u.kind === 'counsellor' && (u.team || []).includes(row.caller_id) && (await db.getSetting('assigned_calling', true))) return true;
-    return !!(await db.getSetting('allow_reveal', false));
+    return !!(await db.getSetting('allow_reveal', true));
   }
   const view = (u, row) => (u.role === 'admin' ? row : C.masked(row));
   async function loadRow(req, res) {
@@ -79,7 +79,8 @@ module.exports = function plus(app, C) {
     const fee = tuitionFee(row.level, row.programme, row.branch);
     res.json({ outcomes: C.CALL_OUTCOMES, statuses: C.STATUSES, provisionalFee: (await admSettings()).provisionalFee, row: view(req.user, row), calls, events: events.map((e) => ({ ...e, at: new Date(e.at).toISOString() })), apps, dup, fee, feeYear: feeYear(),
       recordings: recs.map((r) => ({ ...r, mine: req.user.role === 'admin' || (r.user_id && r.user_id === req.user.id) })), canEditMobile: req.user.role === 'admin',
-      canDial: await canDial(req.user, row), emailReady: !!row.email && (await studentEmailReady()), hasEmail: !!row.email, me: { role: req.user.role, name: actorName(req.user) } });
+      canDial: await canDial(req.user, row), emailReady: !!row.email && (await studentEmailReady()), hasEmail: !!row.email, me: { role: req.user.role, name: actorName(req.user) },
+      levels: Object.fromEntries(['UG', 'PG'].map((lv) => [lv, (C.LEVELS[lv] || []).map((p) => ({ name: p.name, branches: p.branches || [] }))])) });
   });
   // WhatsApp (opens the sender's own WhatsApp with the text ready) — the number is released only for allowed users
   app.post('/api/student/:id/whatsapp', requireAny, C.requireXhr, async (req, res) => {
@@ -149,6 +150,12 @@ module.exports = function plus(app, C) {
       else if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v)) errors.email = 'Enter a valid email address.';
       else if (v !== (row.email || '')) upd.email = v; }
     if (b.city !== undefined) { const v = C.clean(b.city, 60).replace(/[^A-Za-z\u0900-\u097F .'()-]/g, ''); if (v.length < 2) errors.city = 'Please enter the city or district.'; else if (v !== row.city) { upd.city = v; upd.region = C.resolveRegion(v).region; } }
+    // programme / level / branch can be corrected later (e.g. a list uploaded as BCA that should be MBA)
+    if (b.programme !== undefined) {
+      const c = C.matchCourse(b.level, b.programme, b.branch);
+      if (!C.isValid(c.level, c.programme, c.branch || '')) errors.course = c.note || 'Please choose a programme offered here.';
+      else if (c.level !== row.level || c.programme !== row.programme || (c.branch || '') !== (row.branch || '')) Object.assign(upd, { level: c.level, programme: c.programme, programme_group: c.programme, branch: c.branch || '', course: C.courseLabel(c.programme, c.branch) });
+    }
     const pin = { ...b }; if (!isAdmin) { for (const k of ['alt_mobile', 'guardian_mobile']) if (pin[k] !== undefined && /X{4}/.test(String(pin[k]))) delete pin[k]; } // masked value sent back unchanged
     const pd = C.profileData(pin, { mobile: upd.mobile || row.mobile }); Object.assign(errors, pd.errors);
     for (const [k, v] of Object.entries(pd.extra)) if ((v || '') !== (row[k] || '')) upd[k] = v;
@@ -162,9 +169,9 @@ module.exports = function plus(app, C) {
         return res.status(409).json({ error: C.clashMessage(clash) + '. It was not saved.', fields: { [clash.field]: C.clashMessage(clash) } }); }
     }
     await db.updateProfile(row.id, upd, actorName(req.user));
-    const LABEL = { student_name: 'name', mobile: 'mobile', email: 'email', city: 'city', alt_mobile: 'alternate mobile', guardian_name: 'parent name', guardian_mobile: 'parent mobile', address: 'address', pincode: 'PIN code', school: 'school / college', marks: 'marks' };
+    const LABEL = { programme: 'programme', student_name: 'name', mobile: 'mobile', email: 'email', city: 'city', alt_mobile: 'alternate mobile', guardian_name: 'parent name', guardian_mobile: 'parent mobile', address: 'address', pincode: 'PIN code', school: 'school / college', marks: 'marks' };
     const changed = Object.keys(upd).filter((k) => LABEL[k]).map((k) => LABEL[k]);
-    await db.addEvent(row.id, actorName(req.user), 'edit', `Details updated: ${changed.join(', ')}`);
+    await db.addEvent(row.id, actorName(req.user), 'edit', `Details updated: ${changed.join(', ')}${upd.course ? ` (${row.course || row.programme || '—'} → ${upd.course})` : ''}`);
     audit(req, 'student_details_edited', `${row.ref_no}: ${changed.join(', ')}`, upd.mobile ? 'medium' : 'info');
     res.json({ ok: true, row: view(req.user, await db.getEnquiry(row.id)) });
   });

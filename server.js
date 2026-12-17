@@ -121,6 +121,32 @@ if (MAIL_WEBHOOK_URL) {
 
 const app = express();
 app.set('trust proxy', 1);
+
+// ---- Real visitor IP -------------------------------------------------------
+// On Render every request passes Cloudflare -> Render's internal load balancer -> this app,
+// so Express's own req.ip is an internal 10.x address. Cloudflare always sets (and overwrites)
+// CF-Connecting-IP with the visitor's real address, so we use that. If it is missing we take
+// the right-most public address in X-Forwarded-For (addresses a visitor types in themselves
+// sit further left, so they cannot fake it). Every req.ip use - security log, export stamps,
+// login-code emails, API IP allow-lists and all rate limits - gets the real address.
+const net = require('net');
+const cleanIp = (v) => { let s = String(v || '').trim().replace(/^\[|\]$/g, ''); if (/^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(s)) s = s.slice(7); return net.isIP(s) ? s : ''; };
+const isInternalIp = (ip) => {
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  const l = ip.toLowerCase();
+  return l === '::1' || l === '::' || /^f[cd]/.test(l) || /^fe[89ab]/.test(l);
+};
+function realClientIp(req) {
+  const cf = cleanIp(req.headers['cf-connecting-ip']);
+  if (cf) return cf;
+  const chain = String(req.headers['x-forwarded-for'] || '').split(',').map(cleanIp).filter(Boolean);
+  for (let i = chain.length - 1; i >= 0; i--) if (!isInternalIp(chain[i])) return chain[i];
+  return cleanIp(req.socket && req.socket.remoteAddress) || chain[0] || '';
+}
+Object.defineProperty(app.request, 'ip', { configurable: true, enumerable: true, get() { return realClientIp(this); } });
 app.disable('x-powered-by');
 app.use(helmet({
   contentSecurityPolicy: {
@@ -287,7 +313,8 @@ app.get('/qr.svg', async (req, res) => {
   res.type('image/svg+xml').set('Cache-Control', 'private, no-cache').send(svg);
 });
 // Name of the counsellor behind a personal QR (only active accounts, only the display name)
-app.get('/api/ref', async (req, res) => {
+const refLookupLimiter = rateLimit({ windowMs: 10 * 60 * 1000, limit: 60, standardHeaders: true, legacyHeaders: false, message: {} }); // stops guessing staff usernames
+app.get('/api/ref', refLookupLimiter, async (req, res) => {
   const u = req.query.u ? await db.getUserAuth(refSlug(req.query.u)) : null;
   const c = u && Number(u.active) ? await counsellorOf({ counsellor_id: u.id }) : null;
   res.json(u && Number(u.active) ? { name: u.name, phone: c ? c.phone : '' } : {});
@@ -658,13 +685,13 @@ app.get('/api/team/enquiries', requireSub, async (req, res) => {
   const f = teamFilters(req.query, req.user);
   // searching by a full mobile number would let someone confirm numbers — only names, refs and cities are searchable here
   if (f.q && /\d{4,}/.test(f.q)) { audit(req, 'mobile_number_search', 'searched by digits', 'medium'); f.q = f.q.replace(/\d/g, ''); }
-  res.json({ rows: (await db.listEnquiries(f)).map(masked), allowReveal: await db.getSetting('allow_reveal', false) });
+  res.json({ rows: (await db.listEnquiries(f)).map(masked), allowReveal: await db.getSetting('allow_reveal', true) });
 });
 // Optional, admin-controlled: let a counsellor see ONE student's number to call them (every reveal is logged and alerted)
 app.post('/api/team/enquiries/:id/reveal', requireSub, requireXhr, async (req, res) => {
   const row = await db.getEnquiry(parseInt(req.params.id, 10));
   if (!teamRow(row, req.user)) { audit(req, 'reveal_other_student', `id ${req.params.id}`, 'high'); return res.status(404).json({ error: 'Not found' }); }
-  if (!(await db.getSetting('allow_reveal', false))) { audit(req, 'reveal_denied', row.ref_no, 'medium'); return res.status(403).json({ error: 'Viewing contact numbers is switched off by the admin.' }); }
+  if (!(await db.getSetting('allow_reveal', true))) { audit(req, 'reveal_denied', row.ref_no, 'medium'); return res.status(403).json({ error: 'Viewing contact numbers is switched off by the admin.' }); }
   audit(req, req.body.via === 'whatsapp' ? 'whatsapp_chat_opened' : 'contact_number_viewed', `${row.ref_no}`, 'medium');
   res.json({ mobile: row.mobile, first: String(row.student_name).split(' ')[0], course: row.course, ref: row.ref_no });
 });
@@ -675,7 +702,7 @@ app.post('/api/team/enquiries/:id/dial', requireSub, requireXhr, async (req, res
   const row = await db.getEnquiry(parseInt(req.params.id, 10));
   if (!teamRow(row, req.user)) { audit(req, 'dial_other_student', `id ${req.params.id}`, 'high'); return res.status(404).json({ error: 'Not found' }); }
   const assigned = row.caller_id === req.user.id && (await db.getSetting('assigned_calling', true));
-  if (!assigned && !(await db.getSetting('allow_reveal', false))) { audit(req, 'dial_denied', row.ref_no, 'medium'); return res.status(403).json({ error: 'You can call only students the admin assigned to you for calling.' }); }
+  if (!assigned && !(await db.getSetting('allow_reveal', true))) { audit(req, 'dial_denied', row.ref_no, 'medium'); return res.status(403).json({ error: 'You can call only students the admin assigned to you for calling.' }); }
   const now = Date.now(), w = (dials.get(req.user.id) || []).filter((t) => now - t < 3600e3); w.push(now); dials.set(req.user.id, w);
   if (w.length > 80) { audit(req, 'dial_limit_reached', `${w.length} numbers opened in 1 hour`, 'high'); return res.status(429).json({ error: 'Calling limit reached for this hour. The admin has been notified.' }); }
   const via = req.body.via === 'whatsapp' ? 'whatsapp' : 'call';
@@ -843,7 +870,7 @@ function matchCourse(level, programme, branch) {
     const exact = pm[1].branches.find((x) => key(x) === key(branch)), loose = pm[1].branches.filter((x) => key(x).includes(b) && b.length >= 3);
     if (exact) branch = exact; else if (loose.length === 1) branch = loose[0];
     else note = loose.length > 1 ? `"${branch}" matches ${loose.length} ${programme} branches (${loose.join(' / ')}). Write the full branch name.` : `"${branch}" is not a ${programme} branch here.`;
-  } else if (pm && (pm[1].branches || []).length && !branch) note = `Choose the ${programme} branch.`;
+  } else if (pm && (pm[1].branches || []).length && !branch) { if (pm[1].branches.length === 1) branch = pm[1].branches[0]; else note = `Choose the ${programme} branch.`; } // only one branch (e.g. "All") → picked automatically
   else if (!pm && programme) note = `Programme "${programme}" is not offered here.`;
   else if (!pm) note = 'Programme is missing.';
   return { level, programme, branch, note };
@@ -1013,7 +1040,7 @@ const genPassword = () => { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrs
 // ---------- main admin: Security centre ----------
 app.get('/api/admin/security', requireAdmin, async (req, res) => {
   const [events, unseen, allowReveal, raw] = await Promise.all([db.listAudit({ limit: Math.min(1000, +req.query.limit || 400), severity: req.query.severity || undefined }),
-    db.countUnseenAlerts(), db.getSetting('allow_reveal', false), db.rawSample(3)]);
+    db.countUnseenAlerts(), db.getSetting('allow_reveal', true), db.rawSample(3)]);
   res.json({ events, unseen, settings: { autoLock: Number(await db.getSetting('auto_lock_after', 5)), allowReveal, otpRequired: await otpOn(), adminSms: await adminSms(), studentMsgs: await studentMsgs() },
     status: { adminName: ADMIN_NAME(), encryption: 'AES-256-GCM (name, mobile, email, notes)', dataKey: !!process.env.DATA_KEY, twoFA: ADMIN_2FA(), adminSms: await adminSms(), alertEmailTo: sec.maskEmail(ALERT_EMAIL_TO()), alertMobile: ADMIN_MOBILE() ? sec.maskMobile(ADMIN_MOBILE()) : '', alertEmail: !!mailer,
       smsProvider: sms.provider, https: IS_PROD, sessionHours: SESSION_HOURS, idleMinutes: Number(process.env.IDLE_MINUTES || 15) },
@@ -1036,7 +1063,7 @@ app.patch('/api/admin/security/settings', requireAdmin, requireXhr, async (req, 
   if (req.body.otpRequired !== undefined) { await db.setSetting('otp_required', !!req.body.otpRequired); audit(req, 'setting_changed', `student mobile OTP: ${req.body.otpRequired ? 'ON' : 'OFF'}`, 'medium'); }
   if (req.body.studentMsgs !== undefined) { await db.setSetting('student_msgs', !!req.body.studentMsgs); audit(req, 'setting_changed', `student confirmation SMS/WhatsApp: ${req.body.studentMsgs ? 'ON' : 'OFF'}`, 'medium'); }
   if (req.body.adminSms !== undefined) { await db.setSetting('admin_sms', !!req.body.adminSms); audit(req, 'setting_changed', `admin login code + alerts by SMS: ${req.body.adminSms ? 'ON' : 'OFF (email only)'}`, 'medium'); }
-  res.json({ ok: true, settings: { allowReveal: await db.getSetting('allow_reveal', false), otpRequired: await otpOn(), adminSms: await adminSms(), studentMsgs: await studentMsgs() } });
+  res.json({ ok: true, settings: { allowReveal: await db.getSetting('allow_reveal', true), otpRequired: await otpOn(), adminSms: await adminSms(), studentMsgs: await studentMsgs() } });
 });
 
 app.get('/api/admin/users', requireAdmin, async (_req, res) => {
@@ -1504,7 +1531,7 @@ async function pushFromApi(s, key) {
 require('./integrations')(app, { db, audit, requireAdmin, requireXhr, express, bcrypt, clean, notifyAdmin, siteUrl, LEVELS, pushFromApi, SECRET: SESSION_SECRET, ADMIN_HASH });
 require('./deb')(app, { db, sec, audit, requireAdmin, requireXhr, express, bcrypt, ExcelJS, LEVELS, ADMIN_HASH }); // Online Learning colleges only
 require('./plus')(app, { lastOrigin: () => DEF_PUBLIC_URL || trustedOrigin(null), smail, forEachCollege: collegesApi.forEachCollege, loadCollege: (slug) => collegesApi.load(slug), db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, getMailer: () => mailer, ALERT_EMAIL_TO, ADMIN_NAME, ADMIN_USER, STATUSES,
-  CALL_OUTCOMES, LEVELS, ACADEMIC_YEAR, CONTACTS, PUBLIC_URL, siteUrl, IS_PROD, teamRow, masked, counsellorOf, istToday, clean, sendView, bcrypt, genPassword, sms, express, rateLimit, QRCode, PDFDocument, ExcelJS, dupMessage, validDate, profileData, normMobile, clashMessage, resolveRegion });
+  CALL_OUTCOMES, LEVELS, ACADEMIC_YEAR, CONTACTS, PUBLIC_URL, siteUrl, IS_PROD, teamRow, masked, counsellorOf, istToday, clean, sendView, bcrypt, genPassword, sms, express, rateLimit, QRCode, PDFDocument, ExcelJS, dupMessage, validDate, profileData, normMobile, clashMessage, resolveRegion, matchCourse, isValid, courseLabel });
 
 require('./cancel')(app, { smail, db, sec, audit, notifyAdmin, requireAdmin, requireSub, requireXhr, readToken, ADMIN_NAME, ACADEMIC_YEAR, siteUrl, teamRow, masked, clean, sendView, express, rateLimit, PDFDocument }); // ↩️ admission cancellation & refund
 
@@ -1516,6 +1543,15 @@ app.get('/api/mail/verify', (req, res) => {
 });
 app.get('/healthz', (_req, res) => res.send('ok'));
 app.use((_req, res) => res.redirect('/'));
+// Any unexpected error: log it here, show the visitor only a plain message (never code, file paths or database details)
+app.use((err, req, res, _next) => {
+  console.error('unhandled', req.method, req.path, err && err.message);
+  if (res.headersSent) return res.end();
+  const status = err && (err.status || err.statusCode) >= 400 && (err.status || err.statusCode) < 500 ? (err.status || err.statusCode) : 500;
+  const msg = status === 413 ? 'That file or request is too large.' : status < 500 ? 'The request could not be processed.' : 'Something went wrong. Please try again.';
+  if (/^\/(api|c\/[^/]+\/api)\//.test(req.path) || req.xhr) return res.status(status).json({ error: msg });
+  res.status(status).type('text').send(msg);
+});
 
 db.init().then(() => app.listen(PORT, () => {
   console.log(`Yash InfoTech Admission CRM (Yash InfoTech portal) running on http://localhost:${PORT}`);

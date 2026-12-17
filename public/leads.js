@@ -23,7 +23,7 @@
   }
   function fillBranch(form) {
     const p = progsOf(form.level.value).find((x) => x.name === form.programme.value), br = (p && p.branches) || [];
-    form.branch.innerHTML = br.length ? '<option value="">Choose branch…</option>' + br.map((b) => `<option>${esc(b)}</option>`).join('') : '<option value="">— not needed —</option>';
+    form.branch.innerHTML = br.length === 1 ? `<option selected>${esc(br[0])}</option>` : br.length ? '<option value="">Choose branch…</option>' + br.map((b) => `<option>${esc(b)}</option>`).join('') : '<option value="">— not needed —</option>';
     form.branch.disabled = !br.length;
   }
   const counsellorSelect = () => OPTS.counsellors && OPTS.counsellors.length
@@ -53,12 +53,12 @@
       <div class="ld-steps"><span class="on">① Choose file</span><span>② Check</span><span>③ Import</span></div>
       <label class="drop" data-drop><input type="file" accept=".xlsx,.csv,.pdf" hidden data-file>
         <span class="drop-ic">📄</span><b>Drop the Excel, CSV or PDF here</b><small>or tap to choose · up to 1000 students · max 5 MB</small><span class="drop-name" data-name></span></label>
-      <p class="small muted ld-tip">Best: use the <a data-tpl href="${B()}/api/leads/template.xlsx">⬇ Excel template</a> (Student Name, Mobile, City, Programme are required; Alternate Mobile, Email, Parent, Address, PIN, School, Marks are optional). A PDF works when it lists one student per line with a 10-digit mobile number; scanned (photo) PDFs cannot be read.</p>
+      <p class="small muted ld-tip">Any Excel / CSV list works: the file only needs a <b>Name</b> and a <b>Mobile</b> column (column names and order don't matter). If the list has no programme or city, choose them below for the whole list. Optional columns: Email, Alternate Mobile, City, Programme, Branch, Parent, Address, PIN, School, Marks. Need a starting point? <a data-tpl href="${B()}/api/leads/template.xlsx">⬇ Excel template</a>. A PDF works when it lists one student per line with a 10-digit mobile number; scanned (photo) PDFs cannot be read. Programme can also be changed later from each student's ✏️ Edit details.</p>
       <form class="ld-def tform" data-def>
         <div class="tf-row"><label>🏷 Source of this data <small class="muted">(optional)</small><input name="source" maxlength="80" placeholder="e.g. School fair – Modern College"></label>
           <label>📍 Location <small class="muted">(used as city if missing)</small><input name="location" maxlength="80" placeholder="e.g. Shivajinagar, Pune"></label></div>
         <div class="tf-row three"><label>Default level<select name="level"><option value="">—</option><option>UG</option><option>PG</option></select></label>
-          <label>Default programme <small class="muted">(rows without one)</small><select name="programme"><option value="">—</option></select></label>
+          <label>Programme for this list <small class="muted">(used where the file has none)</small><select name="programme"><option value="">—</option></select></label>
           <label>Default branch<select name="branch"><option value="">—</option></select></label></div>
         ${counsellorSelect() ? `<div class="tf-row">${counsellorSelect()}<span></span></div>` : ''}
         <label class="chk" ${window.__noStudentMsgs ? 'hidden' : ''}><input type="checkbox" name="sms"> Send confirmation message to every new student</label>
@@ -104,10 +104,18 @@
           <td>${esc(r.programme || '—')}${r.branch ? `<small>${esc(r.branch)}</small>` : ''}</td><td>${esc(r.city || r.data_location || '—')}</td>
           <td>${icon[r.state]} ${r.state === 'ready' ? 'Ready' : esc(r.dup || (r.problems || []).join(' · '))}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nothing here.</td></tr>'}
       </tbody></table></div>
-      <div class="ld-go"><p class="small muted">${c.ready ? `Only the <b>${c.ready}</b> ready ${c.ready === 1 ? 'student is' : 'students are'} imported.` : 'No new students to import.'} ${c.duplicate ? 'Students who already exist are skipped — no double entries.' : ''} ${c.error ? 'Fix the ⚠️ rows in your file and upload it again to add them.' : ''}</p>
+      <div class="ld-go"><p class="small muted">${c.ready ? `Only the <b>${c.ready}</b> ready ${c.ready === 1 ? 'student is' : 'students are'} imported.` : 'No new students to import.'} ${c.duplicate ? 'Students who already exist are skipped — no double entries.' : ''} ${c.error ? fixHint() : ''}</p>
         <button class="btn primary" type="button" data-import ${c.ready ? '' : 'disabled'}>⬆ Import ${c.ready} ${c.ready === 1 ? 'student' : 'students'}</button></div>`;
     $('.ld-sum', root).addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (b) preview(root, c, b.dataset.f); });
     $('[data-import]', root).addEventListener('click', () => doImport(root));
+  }
+  // tell people exactly what to do: most problems are fixed above without touching the file
+  function fixHint() {
+    const p = ROWS.filter((r) => r.state === 'error').flatMap((r) => r.problems || []).join(' ').toLowerCase();
+    const tips = [];
+    if (/programme|branch/.test(p)) tips.push('choose the <b>Programme for this list</b> (and branch) above');
+    if (/city/.test(p)) tips.push('type a <b>Location</b> above (it is used as the city)');
+    return tips.length ? `To add the ⚠️ rows: ${tips.join(' and ')}, then press <b>🔁 Check again</b>. Other problems (e.g. a wrong mobile number) need fixing in the file.` : 'Fix the ⚠️ rows in your file and upload it again to add them.';
   }
   async function doImport(root) {
     const btn = $('[data-import]', root), def = $('[data-def]', root);
