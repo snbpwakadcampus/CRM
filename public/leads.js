@@ -61,7 +61,7 @@
           <label>Programme for this list <small class="muted">(used where the file has none)</small><select name="programme"><option value="">—</option></select></label>
           <label>Default branch<select name="branch"><option value="">—</option></select></label></div>
         ${counsellorSelect() ? `<div class="tf-row">${counsellorSelect()}<span></span></div>` : ''}
-        <label class="chk" ${window.__noStudentMsgs ? 'hidden' : ''}><input type="checkbox" name="sms"> Send confirmation message to every new student</label>
+        <label class="chk" ${window.__noStudentMsgs ? 'hidden' : ''}><input type="checkbox" name="sms"> Send confirmation message (SMS / WhatsApp + email) to every new student <small class="muted">— leave off for big lists: emails count against the daily limit that admin login codes also use</small></label>
       </form>
       <button class="btn primary wide" type="button" data-check disabled>Check the file</button>
       <div data-out></div></div>`;

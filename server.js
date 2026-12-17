@@ -206,9 +206,15 @@ const cookieOpts = () => `Path=${tenant.base() || '/'}; HttpOnly; SameSite=Stric
 // ---------- audit log & alerts ----------
 const ALERT_GAP = 10 * 60 * 1000;
 const lastAlert = new Map();
-function sendAlertEmail(text) {
+// A college that connected its own Gmail sender (Form & emails → Student email set-up) also gets its admin login codes and
+// security alerts from it, so each college has its own daily email limit and one college can never block another's logins.
+async function ownSender() {
+  try { if (!T()) return undefined; const r = await mail.route(); return r.own ? r.url : undefined; } catch { return undefined; }
+}
+async function sendAlertEmail(text) {
+  const via = await ownSender();
   const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-  return mailer.sendMail({ from: `"Yash InfoTech CRM Security" <${process.env.SMTP_FROM || SMTP_USER}>`, to: ALERT_EMAIL_TO(), subject: `⚠ Yash InfoTech CRM security alert`,
+  return mailer.sendMail({ via, from: `"Yash InfoTech CRM Security" <${process.env.SMTP_FROM || SMTP_USER}>`, to: ALERT_EMAIL_TO(), subject: `⚠ Yash InfoTech CRM security alert`,
     text: `${text}\n\nTime: ${when} IST\nOpen the admin dashboard → Security tab for details.\n\n— Yash InfoTech Admission CRM (automatic message)`,
     html: `<div style="font-family:Arial,sans-serif;max-width:560px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>⚠ Yash InfoTech CRM security alert</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:18px;border-radius:0 0 10px 10px"><p style="font-size:15px;margin:0 0 12px">${String(text).replace(/[<&>]/g, '')}</p><p style="color:#64748b;font-size:13px;margin:0">Time: ${when} IST<br>Open the admin dashboard → <b>Security</b> tab for details.</p></div></div>` });
 }
@@ -544,7 +550,7 @@ app.post('/api/admin/login', loginLimiter, requireXhr, async (req, res) => {
         if (viaSms) sent = await sms.send('otp', ADMIN_MOBILE(), { otp: code });
         else {
           const when = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-          sent = await mailer.sendMail({ to: ALERT_EMAIL_TO(), subject: tenant.brand(`Yash InfoTech CRM login code: ${code}`),
+          sent = await mailer.sendMail({ via: await ownSender(), to: ALERT_EMAIL_TO(), subject: tenant.brand(`Yash InfoTech CRM login code: ${code}`),
             text: tenant.brand(`Your Yash InfoTech CRM admin login code is ${code}\n\nIt is valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.\nIf you did not try to sign in, change the admin password immediately.`),
             html: tenant.brand(`<div style="font-family:Arial,sans-serif;max-width:520px"><div style="background:#0B1F4B;color:#fff;padding:14px 18px;border-radius:10px 10px 0 0"><b>Yash InfoTech CRM - admin login code</b></div><div style="border:1px solid #e2e8f0;border-top:0;padding:20px;border-radius:0 0 10px 10px"><p style="margin:0 0 8px">Your login code is</p><p style="font-size:32px;letter-spacing:8px;font-weight:700;margin:0 0 14px;color:#0B1F4B">${code}</p><p style="color:#64748b;font-size:13px;margin:0">Valid for 5 minutes. Requested ${when} IST from IP ${req.ip}.<br>If this was not you, change the admin password immediately.</p></div></div>`) })
             .then(() => ({ ok: true })).catch((e) => { console.error('login code email', e.message); return { ok: false }; });
@@ -673,8 +679,10 @@ async function pushStudent(body, me, sendSms, opts = {}) {
   const extra = Object.fromEntries(Object.entries(pd.extra).filter(([, v]) => v));
   if (Object.keys(extra).length) await db.updateProfile(row.id, extra, me.name);
   db.addEvent(row.id, me.name, 'created', `Added by ${me.name}${opts.via ? ' · ' + opts.via : ''}${data.data_source ? ' · source: ' + data.data_source : ''}${data.data_location ? ' · ' + data.data_location : ''}`).catch(() => {});
-  if (sendSms) await sendConfirmation(row).catch((e) => console.error('confirmation SMS', e.message));
-  smail.enquiry(row);
+  // one switch for both: "Send confirmation message" sends the SMS / WhatsApp AND the thank-you email.
+  // Unticked (e.g. a bulk upload of a list) sends nothing, so a big list never uses up the daily email limit
+  // that the admin login codes depend on.
+  if (sendSms) { await sendConfirmation(row).catch((e) => console.error('confirmation SMS', e.message)); smail.enquiry(row); }
   return { row };
 }
 const teamFilters = (q, me) => ({ dataSource: q.dataSource, appStatus: q.appStatus, caller: q.caller, follow: q.follow, q: q.q, level: q.level, programme: q.programme, branch: q.branch, status: q.status, from: q.from, to: q.to, sort: q.sort, dir: q.dir,
