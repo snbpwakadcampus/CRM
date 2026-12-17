@@ -1,5 +1,19 @@
 (() => {
   const $ = (s) => document.querySelector(s);
+  // 📱 Phones block new tabs opened after a server reply, so there WhatsApp opens through the app itself
+  // (whatsapp://), falling back to the wa.me page if the app is not installed. Laptops keep the new tab.
+  const IS_PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer:coarse)').matches && innerWidth < 900);
+  function openWhatsApp(waUrl, preOpened) {
+    if (IS_PHONE) {
+      if (preOpened) try { preOpened.close(); } catch { /* already gone */ }
+      const m = String(waUrl).match(/wa\.me\/(\d*)\/?(?:\?text=(.*))?$/);
+      const app = m ? `whatsapp://send?${m[1] ? 'phone=' + m[1] : ''}${m[2] ? (m[1] ? '&' : '') + 'text=' + m[2] : ''}` : waUrl;
+      location.href = app;
+      setTimeout(() => { if (!document.hidden) location.href = waUrl; }, 1600); // app missing → WhatsApp web page
+      return;
+    }
+    if (preOpened) preOpened.location = waUrl; else window.open(waUrl, '_blank', 'noopener');
+  }
   const api = (url, opts = {}) => fetch(url, { ...opts, headers: { 'X-Requested-With': 'fetch', ...(opts.body && !(opts.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) } })
     .then(async (r) => { if (r.status === 401) { location.href = (window.__b || '') + '/admin/login'; throw new Error('auth'); } const j = await r.json(); return { ok: r.ok, status: r.status, ...j }; });
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,7 +100,7 @@
       if (!j.mobile) return toast(j.error || 'Not allowed');
       if (via === 'whatsapp') {
         const msg = `Hello ${j.first}, I am ${ME.name} from the Admission Office, Yash InfoTech, Pune. Thank you for your enquiry for ${j.course} (Ref: ${j.ref}). Please reply here for any query.`;
-        window.open(`https://wa.me/91${j.mobile}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        openWhatsApp(`https://wa.me/91${j.mobile}?text=${encodeURIComponent(msg)}`);
       } else location.href = 'tel:+91' + j.mobile;
       setTimeout(() => openLog(r, via), 1200); // after the call, ask for the result
       return;
@@ -172,7 +186,7 @@
     if (!j.mobile) return toast(j.error || 'Not allowed');
     if (via === 'whatsapp') {
       const msg = `Hello ${j.first}, I am ${ME.name} from the Admission Office, Yash InfoTech, Pune. Thank you for your enquiry for ${j.course} (Ref: ${j.ref}). Please reply here for any query — I will guide you.`;
-      window.open(`https://wa.me/91${j.mobile}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+      openWhatsApp(`https://wa.me/91${j.mobile}?text=${encodeURIComponent(msg)}`);
       return;
     }
     const a = document.createElement('a'); a.href = 'tel:+91' + j.mobile; a.className = 'btn xs primary'; a.textContent = '📞 Tap to call';

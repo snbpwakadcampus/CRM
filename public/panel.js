@@ -131,11 +131,25 @@
     el.hidden = false;
     el.innerHTML = `<span class="sp-next-i">${n[0]}</span><div><small>Suggested next step</small><b>${esc(n[1])}</b></div>${n[2] ? `<button class="btn primary xs" data-act="next" data-go="${esc(n[2])}" type="button">Do it →</button>` : ''}`;
   }
+  // 📱 Phones block new tabs opened after a server reply, so there WhatsApp opens through the app itself
+  // (whatsapp://), falling back to the wa.me page if the app is not installed. Laptops keep the new tab.
+  const IS_PHONE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer:coarse)').matches && innerWidth < 900);
+  function openWhatsApp(waUrl, preOpened) {
+    if (IS_PHONE) {
+      if (preOpened) try { preOpened.close(); } catch { /* already gone */ }
+      const m = String(waUrl).match(/wa\.me\/(\d*)\/?(?:\?text=(.*))?$/);
+      const app = m ? `whatsapp://send?${m[1] ? 'phone=' + m[1] : ''}${m[2] ? (m[1] ? '&' : '') + 'text=' + m[2] : ''}` : waUrl;
+      location.href = app;
+      setTimeout(() => { if (!document.hidden) location.href = waUrl; }, 1600); // app missing → WhatsApp web page
+      return;
+    }
+    if (preOpened) preOpened.location = waUrl; else window.open(waUrl, '_blank', 'noopener');
+  }
   async function dial(channel, which) {
-    const w = channel === 'whatsapp' ? window.open('about:blank', '_blank') : null;
+    const w = channel === 'whatsapp' && !IS_PHONE ? window.open('about:blank', '_blank') : null;
     const j = await api(`/api/student/${S.row.id}/dial`, { method: 'POST', body: JSON.stringify({ channel, which }) });
     if (!j.tel) { if (w) w.close(); return toast(j.error || 'Not allowed'); }
-    if (channel === 'whatsapp') { if (w) w.location = j.wa; else window.open(j.wa, '_blank'); toast('📲 WhatsApp opened — tap the 📞 call icon there. Log the result here after the call.'); }
+    if (channel === 'whatsapp') { openWhatsApp(j.wa, w); toast('📲 WhatsApp opened — tap the 📞 call icon there. Log the result here after the call.'); }
     else { location.href = j.tel; toast('📞 Calling… log the result here after the call'); }
     openCallLog(channel === 'whatsapp' ? 'whatsapp' : 'call');
   }
@@ -286,10 +300,10 @@
   async function send() {
     const text = $('#spMsg').value.trim(); if (text.length < 5) return toast('Write the message first');
     if (mode === 'whatsapp') {
-      const w = window.open('about:blank', '_blank');
+      const w = IS_PHONE ? null : window.open('about:blank', '_blank');
       const j = await api(`/api/student/${S.row.id}/whatsapp`, { method: 'POST', body: JSON.stringify({ text, template: $('#spMsg').dataset.tpl }) });
       if (!j.url) { if (w) w.close(); return toast(j.error || 'Not allowed'); }
-      if (w) w.location = j.url; else location.href = j.url;
+      openWhatsApp(j.url, w);
       toast('💬 WhatsApp opened · logged on the timeline'); setTimeout(reload, 800);
     } else {
       $('#spSend').disabled = true; $('#spSend').textContent = 'Sending…';
